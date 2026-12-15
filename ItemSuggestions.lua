@@ -5,16 +5,24 @@ local DEFAULT_ICON = 134400
 
 local function Matches(text)
   local query = text:match("^%s*(.-)%s*$"):lower()
-  if #query < 2 or query:find("|", 1, true) or query:match("^%d+$") then return {} end
+  if #query < 2 or query:find("|", 1, true) or query:match("^%d+$") then
+    return {}
+  end
 
   local results, seen = {}, {}
   local function Add(key, name)
-    if not key or type(name) ~= "string" then return end
+    if not key or type(name) ~= "string" then
+      return
+    end
     key = tostring(key)
-    if seen[key] then return end
+    if seen[key] then
+      return
+    end
     local folded = name:lower()
     local offset = folded:find(query, 1, true)
-    if not offset then return end
+    if not offset then
+      return
+    end
     seen[key] = true
     local rank = folded == query and 0 or (offset == 1 and 1 or 2)
     results[#results + 1] = {key = key, name = name, rank = rank, folded = folded}
@@ -26,8 +34,12 @@ local function Matches(text)
   end
   Companion.ForEachSharedItemName(Add)
   table.sort(results, function(left, right)
-    if left.rank ~= right.rank then return left.rank < right.rank end
-    if left.folded ~= right.folded then return left.folded < right.folded end
+    if left.rank ~= right.rank then
+      return left.rank < right.rank
+    end
+    if left.folded ~= right.folded then
+      return left.folded < right.folded
+    end
     return left.key < right.key
   end)
   return results
@@ -58,7 +70,9 @@ end
 
 local function UpdateAppearance(row)
   local result = row.result
-  if not result then return end
+  if not result then
+    return
+  end
 
   local icon, color, itemID = Companion.GetItemAppearance(result.key)
   result.itemID = itemID
@@ -77,7 +91,9 @@ local function LatestAuctionChartsPrice(key)
     return
   end
   local realm = provider:GetRealmKey()
-  if type(realm) ~= "string" or realm == "" or realm == "Default" then return end
+  if type(realm) ~= "string" or realm == "" or realm == "Default" then
+    return
+  end
   local bucket = realm
   if not database.settings or database.settings.separateAHBuckets ~= false then
     local faction = provider:GetActiveAHFaction()
@@ -88,17 +104,23 @@ local function LatestAuctionChartsPrice(key)
   end
   local market = database.realms[bucket]
   local entry = market and market.items and market.items[key]
-  if entry and Companion.IsPrice(entry.lastPrice) then return entry.lastPrice end
+  if entry and Companion.IsPrice(entry.lastPrice) then
+    return entry.lastPrice
+  end
 end
 
 local function LatestPrice(key)
   local history = Companion.GetSeries(key, 30)
   for index = #history, 1, -1 do
-    if history[index].price then return history[index].price end
+    if history[index].price then
+      return history[index].price
+    end
   end
   local database = Auctionator.Database
   local cached = database and database.GetPrice and database:GetPrice(key)
-  if Companion.IsPrice(cached) then return cached end
+  if Companion.IsPrice(cached) then
+    return cached
+  end
   return LatestAuctionChartsPrice(key)
 end
 
@@ -148,7 +170,9 @@ function Companion.AttachItemSuggestions(input, selectItem)
     label:SetWordWrap(false)
     row.label = label
     row:SetScript("OnClick", function(self)
-      if not self.result then return end
+      if not self.result then
+        return
+      end
       popup:Hide()
       input:ClearFocus()
       selectItem(self.result.key, self.result.name)
@@ -205,7 +229,9 @@ function Companion.AttachItemSuggestions(input, selectItem)
     updateGeneration = updateGeneration + 1
     local generation = updateGeneration
     C_Timer.After(0.15, function()
-      if generation ~= updateGeneration or not input:HasFocus() or not input:IsVisible() then return end
+      if generation ~= updateGeneration or not input:HasFocus() or not input:IsVisible() then
+        return
+      end
       results, offset = Matches(input:GetText()), 0
       Draw()
     end)
@@ -213,7 +239,9 @@ function Companion.AttachItemSuggestions(input, selectItem)
 
   popup:RegisterEvent("GET_ITEM_INFO_RECEIVED")
   popup:SetScript("OnEvent", function(self, _, itemID, success)
-    if not success or not self:IsVisible() then return end
+    if not success or not self:IsVisible() then
+      return
+    end
     for _, row in ipairs(rows) do
       if row.result and row.result.itemID == itemID then UpdateAppearance(row) end
     end

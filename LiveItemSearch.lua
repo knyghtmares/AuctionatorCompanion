@@ -38,7 +38,9 @@ local function LearnRows(rows, callback, isCurrent)
   if remaining == 0 then callback(results); return end
   for _, row in ipairs(rows) do
     Companion.ReadAuctionResult(row, function(key, name, price, supply, link)
-      if not isCurrent() then return end
+      if not isCurrent() then
+        return
+      end
       if key and not seen[key] then
         seen[key] = true
         if Companion.IsPrice(price) then Companion.RecordItemPrice(key, price, supply) end
@@ -52,7 +54,9 @@ end
 
 local function FinishSearch(rows)
   local search = activeSearch
-  if not search then return end
+  if not search then
+    return
+  end
   LearnRows(rows, function(results)
     activeSearch = nil
     search.complete(results)
@@ -60,7 +64,9 @@ local function FinishSearch(rows)
 end
 
 function Companion.CancelLiveItemSearch()
-  if not activeSearch then return end
+  if not activeSearch then
+    return
+  end
   activeSearch = nil
   provider:AbortSearch()
 end
@@ -69,8 +75,12 @@ function Companion.LiveItemSearch(query, callback)
   if activeSearch or (AuctionatorShoppingFrame and AuctionatorShoppingFrame.searchRunning) then
     return "An Auction House search is already running."
   end
-  if #query < 2 or query:find("[;^|%c]") then return "Enter an item name to search live." end
-  if not AuctionatorDirectSearchProviderMixin then return "Live search is unavailable with this Auctionator build." end
+  if #query < 2 or query:find("[;^|%c]") then
+    return "Enter an item name to search live."
+  end
+  if not AuctionatorDirectSearchProviderMixin then
+    return "Live search is unavailable with this Auctionator build."
+  end
   if not provider then
     provider = CreateFrame("Frame", nil, UIParent, "AuctionatorDirectSearchProviderTemplate")
     provider:InitSearch(FinishSearch)
@@ -84,7 +94,9 @@ function Companion.LiveItemSearch(query, callback)
     return "Couldn’t start the live Auction House search."
   end
   C_Timer.After(35, function()
-    if activeSearch ~= search then return end
+    if activeSearch ~= search then
+      return
+    end
     Companion.CancelLiveItemSearch()
     callback(nil, "Live search didn’t finish. Try again.")
   end)

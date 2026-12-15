@@ -45,7 +45,9 @@ Companion.IsPrice = IsPrice
 function Companion.GetOwnPrice(day, key)
   local bucket = dayBuckets and dayBuckets[day]
   local price = bucket and (bucket[key] or bucket[tonumber(key)])
-  if IsPrice(price) then return price end
+  if IsPrice(price) then
+    return price
+  end
 end
 
 local function UpstreamDay(rawDay)
@@ -63,7 +65,9 @@ function Companion.GetSeries(key, count, omitShared)
   local now = time()
   GetBucket(now)
   local days = Companion.GetDays(now, count)
-  if not key then return days end
+  if not key then
+    return days
+  end
 
   local playerName = UnitName("player")
   local byDay = {}
@@ -154,7 +158,9 @@ function Companion.IterateShareableKeys()
 end
 
 function Companion.RecordItemPrice(key, price, supply)
-  if not key or not IsPrice(price) then return end
+  if not key or not IsPrice(price) then
+    return
+  end
   key = tostring(key)
   local now = time()
   GetBucket(now)[key] = price
@@ -165,7 +171,9 @@ end
 
 local function AttachDatabase()
   local db = Auctionator.Database
-  if not db or db == hookedDatabase then return end
+  if not db or db == hookedDatabase then
+    return
+  end
   hookedDatabase = db
   hooksecurefunc(db, "SetPrice", function(_, key, price, supply)
     Companion.RecordItemPrice(key, price, supply)

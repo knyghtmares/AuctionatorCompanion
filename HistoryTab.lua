@@ -37,9 +37,13 @@ local function UpdateHeader()
 end
 
 local function Refresh()
-  if not pane or not pane:IsVisible() or showingPurchases then return end
+  if not pane or not pane:IsVisible() or showingPurchases then
+    return
+  end
   local width, height = graph:GetWidth(), graph:GetHeight()
-  if width < 1 or height < 45 then return end
+  if width < 1 or height < 45 then
+    return
+  end
   local hourly = window == 1
   local series = hourly and Companion.GetHourlySeries(selectedKey) or Companion.GetSeries(selectedKey, window)
   local count = #series
@@ -105,7 +109,9 @@ local function Refresh()
 end
 
 local function QueueRefresh()
-  if refreshPending then return end
+  if refreshPending then
+    return
+  end
   refreshPending = true
   C_Timer.After(0, function()
     refreshPending = false
@@ -125,7 +131,9 @@ local function CanonicalItemName(key, fallback)
 end
 
 local function SetItem(key, name, link)
-  if not key then return end
+  if not key then
+    return
+  end
   selectedKey = tostring(key)
   selectedLink = link
   name = CanonicalItemName(selectedKey, name)
@@ -143,12 +151,18 @@ local function SetItem(key, name, link)
 end
 
 function Companion.GetShareableItemName(key, cachedOnly)
-  if itemNames[key] then return itemNames[key] end
+  if itemNames[key] then
+    return itemNames[key]
+  end
   local journal = AUCTIONATOR_PRICETRACKER_DB
   local item = journal and journal.items and journal.items[key]
-  if item and item.name then return item.name end
+  if item and item.name then
+    return item.name
+  end
   local metadata = Companion.GetItemMetadata(key)
-  if metadata and metadata.name then return metadata.name end
+  if metadata and metadata.name then
+    return metadata.name
+  end
   local itemID = tonumber(key) or tonumber(key:match("^g[r]?:(%d+)"))
   if itemID and (not cachedOnly or not C_Item.IsItemDataCachedByID or C_Item.IsItemDataCachedByID(itemID)) then
     local name = C_Item.GetItemInfo(itemID)
@@ -165,16 +179,22 @@ end
 function Companion.FindKnownItemKey(query)
   local folded = query:lower()
   local match = knownNames[folded]
-  if match == false then return nil end
+  if match == false then
+    return nil
+  end
   local cached = AUCTIONATOR_PRICETRACKER_DB
   for key, item in pairs(cached and cached.items or {}) do
     if type(item.name) == "string" and item.name:lower() == folded then
       key = tostring(key)
-      if match and match ~= key then return nil end
+      if match and match ~= key then
+        return nil
+      end
       match = key
     end
   end
-  if match then return match end
+  if match then
+    return match
+  end
   local ambiguousMetadata
   Companion.ForEachItemMetadata(function(key, name)
     if type(name) == "string" and name:lower() == folded then
@@ -182,12 +202,20 @@ function Companion.FindKnownItemKey(query)
       match = key
     end
   end)
-  if ambiguousMetadata then return nil end
-  if match then return match end
+  if ambiguousMetadata then
+    return nil
+  end
+  if match then
+    return match
+  end
 
   local sharedKey, ambiguous = Companion.FindSharedItemKey(folded)
-  if sharedKey then return sharedKey end
-  if ambiguous then return nil end
+  if sharedKey then
+    return sharedKey
+  end
+  if ambiguous then
+    return nil
+  end
   local name, link, _, _, _, _, _, _, _, _, _, itemClass = C_Item.GetItemInfo(query)
   if name and link and name:lower() == folded and itemClass
       and not Auctionator.Utilities.IsEquipment(itemClass) then
@@ -236,7 +264,9 @@ local function SetMode(purchaseMode)
 end
 
 function Companion.ShowPurchasePriceHistory(purchase)
-  if not purchase or not pane then return end
+  if not purchase or not pane then
+    return
+  end
   local item = purchase.item
   local query = item and (item:find("item:", 1, true) or item:find("battlepet:", 1, true)) and item
     or (purchase.itemID and tostring(purchase.itemID)) or item
@@ -245,9 +275,13 @@ function Companion.ShowPurchasePriceHistory(purchase)
   local generation = selectionGeneration
   selectedKey, selectedName, selectedLink = nil, nil, nil
   input:SetText(query or "")
-  if not query then return end
+  if not query then
+    return
+  end
   ResolveItem(query, function(key, name, link)
-    if generation ~= selectionGeneration then return end
+    if generation ~= selectionGeneration then
+      return
+    end
     if key then
       SetItem(key, name or (item and item:match("%[(.-)%]")) or item, link)
     else
@@ -259,17 +293,25 @@ end
 local function PlaceBeforeShopping()
   local history = _G["AuctionatorTabs_" .. tabName]
   local shopping = AuctionatorTabs_Shopping
-  if not history or not shopping then return end
+  if not history or not shopping then
+    return
+  end
   local point, previous, relativePoint, x, y = shopping:GetPoint(1)
-  if not point or previous == history then return end
+  if not point or previous == history then
+    return
+  end
 
   local _, oldPrevious = history:GetPoint(1)
   local _, _, nextPoint, nextX, nextY = history:GetPoint(1)
-  if not nextPoint then return end
+  if not nextPoint then
+    return
+  end
 
   -- Keep default-tab indexes and all other addons' tab IDs intact.
   local function ReanchorFollower(tab)
-    if not tab or tab == history then return end
+    if not tab or tab == history then
+      return
+    end
     local anchor, relative, edge, dx, dy = tab:GetPoint(1)
     if relative == history then
       tab:ClearAllPoints()
@@ -295,7 +337,9 @@ end
 
 local function ClearChartHover(column)
   column:SetScript("OnUpdate", nil)
-  if hoveredColumn ~= column then return end
+  if hoveredColumn ~= column then
+    return
+  end
   hoveredColumn = nil
   column.hoverDay, column.hoverScan, column.hoverX = nil, nil, nil
   hoverLine:Hide()
@@ -318,7 +362,9 @@ local function UpdateChartHover(column)
   end
   local day, width, left = column.day, column:GetWidth(), column:GetLeft()
   if not selectedKey or not day then ClearChartHover(column); return end
-  if not left or width <= 0 then return end
+  if not left or width <= 0 then
+    return
+  end
   local cursor = GetCursorPosition() / column:GetEffectiveScale()
   local fraction = math.max(0, math.min(1, (cursor - left) / width))
   local newDay = column.hoverDay ~= day
@@ -334,7 +380,9 @@ local function UpdateChartHover(column)
   end
   local scan, scanIndex = Companion.SelectScan(column.hoverScans, fraction, day.hourly)
   local scanCount = #column.hoverScans
-  if not newDay and column.hoverScan == scan then return end
+  if not newDay and column.hoverScan == scan then
+    return
+  end
   column.hoverScan = scan
 
   local point = scan or day
@@ -444,7 +492,9 @@ local function OpenBuyView(shopping, row)
   elseif row.entries and row.entries[1] and row.entries[1].itemLink then
     event = events.ShowForShopping
   end
-  if not event then return end
+  if not event then
+    return
+  end
 
   bus:RegisterSource(shoppingObserver, "Auctionator Companion purchase navigation")
     :Fire(shoppingObserver, event, row, info)
@@ -454,17 +504,23 @@ end
 
 function shoppingObserver:ReceiveEvent(event, results)
   local request = shoppingRequest
-  if not request then return end
+  if not request then
+    return
+  end
   if event == shoppingEvents.SearchStart then
     if results ~= request.terms then shoppingRequest = nil end
     return
   end
   for _, row in ipairs(results or {}) do
     Companion.ReadAuctionResult(row, function(key)
-      if key ~= request.key or request.match or shoppingRequest ~= request then return end
+      if key ~= request.key or request.match or shoppingRequest ~= request then
+        return
+      end
       request.match = row
       C_Timer.After(0, function()
-        if shoppingRequest ~= request then return end
+        if shoppingRequest ~= request then
+          return
+        end
         shoppingRequest = nil
         if request.shopping:IsVisible() and not request.shopping.searchRunning then
           OpenBuyView(request.shopping, row)
@@ -477,10 +533,16 @@ end
 Auctionator.EventBus:Register(shoppingObserver, {shoppingEvents.SearchStart, shoppingEvents.SearchEnd})
 
 local function SearchInShopping()
-  if not selectedKey or not selectedName or selectedName == "Item " .. selectedKey then return end
+  if not selectedKey or not selectedName or selectedName == "Item " .. selectedKey then
+    return
+  end
   local tab, shopping = AuctionatorTabs_Shopping, AuctionatorShoppingFrame
-  if not tab or not shopping or not shopping.SearchOptions or not shopping.DoSearch then return end
-  if selectedName:find("[\";^]") then return end
+  if not tab or not shopping or not shopping.SearchOptions or not shopping.DoSearch then
+    return
+  end
+  if selectedName:find("[\";^]") then
+    return
+  end
   Companion.CancelLiveItemSearch()
   input:ClearFocus()
   tab:Click()
@@ -497,11 +559,15 @@ local function SearchInShopping()
 end
 
 local function ShowHeaderTooltip(owner)
-  if not selectedKey then return end
+  if not selectedKey then
+    return
+  end
   local itemID = tonumber(selectedKey) or tonumber(selectedKey:match("^g[r]?:(%d+)"))
   local metadata = Companion.GetItemMetadata(selectedKey)
   local link = selectedLink or (metadata and metadata.link)
-  if not link and not itemID then return end
+  if not link and not itemID then
+    return
+  end
   GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
   if link then
     GameTooltip:SetHyperlink(link)
@@ -572,7 +638,9 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   input:SetPoint("TOPLEFT", 12, -4)
   local refreshSuggestions
   local function RunLiveSearch(query, generation)
-    if selectionGeneration ~= generation then return end
+    if selectionGeneration ~= generation then
+      return
+    end
     guildStatus = "Searching the Auction House…"
     QueueRefresh()
     local errorMessage = Companion.LiveItemSearch(query, function(results, error)
@@ -614,7 +682,9 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     local generation = selectionGeneration
     local query = input:GetText():match("^%s*(.-)%s*$")
     ResolveItem(query, function(key, name, link)
-      if selectionGeneration ~= generation then return end
+      if selectionGeneration ~= generation then
+        return
+      end
       if key then
         SetItem(key, name, link)
       else
@@ -732,7 +802,9 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     column.barLight:SetColorTexture(1, 0.95, 0.78, 0.42)
     column.label = column:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     column:SetScript("OnEnter", function(self)
-      if not selectedKey then return end
+      if not selectedKey then
+        return
+      end
       if hoveredColumn and hoveredColumn ~= self then ClearChartHover(hoveredColumn) end
       hoveredColumn = self
       self:SetScript("OnUpdate", UpdateChartHover)
@@ -754,26 +826,46 @@ Auctionator.Tabs.Register({
   tabOrder = math.huge,
 })
 
-local listener = {}
-function listener:ReceiveEvent(_, item)
-  if not item then return end
+function Companion.OpenShoppingItemChart(itemKey, itemLink, itemName)
+  local utilities = Auctionator.Utilities
+  local resolve, item
+  if itemKey and utilities.DBKeyFromItemKey then
+    resolve, item = utilities.DBKeyFromItemKey, itemKey
+  elseif itemLink and utilities.DBKeyFromLink then
+    resolve, item = utilities.DBKeyFromLink, itemLink
+  else
+    return
+  end
+
   selectionGeneration = (selectionGeneration or 0) + 1
   local generation = selectionGeneration
-  local function Select(keys)
-    if selectionGeneration ~= generation or not keys or not keys[1] then return end
+  resolve(item, function(keys)
+    if generation ~= selectionGeneration or not keys or not keys[1] then
+      return
+    end
     C_Timer.After(0, function()
       local tab = _G["AuctionatorTabs_" .. tabName]
-      if selectionGeneration ~= generation or not tab or not pane then return end
-      if AuctionatorItemHistoryFrame then AuctionatorItemHistoryFrame:Hide() end
-      SetItem(keys[1], item.plainItemName or item.name, item.itemLink or (item.entries and item.entries[1] and item.entries[1].itemLink))
+      if generation ~= selectionGeneration or not tab or not pane or not AuctionatorShoppingFrame
+          or not AuctionatorShoppingFrame:IsVisible() then
+        return
+      end
+      if AuctionatorItemHistoryFrame then
+        AuctionatorItemHistoryFrame:Hide()
+      end
+      SetItem(keys[1], itemName, itemLink)
       SetMode(false)
       tab:Click()
     end)
+  end)
+end
+
+local listener = {}
+function listener:ReceiveEvent(_, item)
+  if not item then
+    return
   end
-  if item.itemKey and Auctionator.Utilities.DBKeyFromItemKey then
-    Auctionator.Utilities.DBKeyFromItemKey(item.itemKey, Select)
-  elseif item.itemLink then
-    Auctionator.Utilities.DBKeyFromLink(item.itemLink, Select)
-  end
+  local firstEntry = item.entries and item.entries[1]
+  local link = item.itemLink or (firstEntry and firstEntry.itemLink)
+  Companion.OpenShoppingItemChart(item.itemKey, link, item.plainItemName or item.name)
 end
 Auctionator.EventBus:Register(listener, {Auctionator.Shopping.Tab.Events.ShowHistoricalPrices})

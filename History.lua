@@ -206,7 +206,9 @@ local function SetupPanel(panel)
   end)
   panel:RegisterEvent("GET_ITEM_INFO_RECEIVED")
   panel:SetScript("OnEvent", function(_, _, itemID, success)
-    if not success or not panel:IsVisible() then return end
+    if not success or not panel:IsVisible() then
+      return
+    end
     for _, row in ipairs(rows) do
       if row.purchase and row.itemID == itemID then
         Refresh()
@@ -228,7 +230,50 @@ local function MoveBackButton(frame)
   end
 end
 
+local function AttachShoppingChartButton(frame)
+  local header = frame and frame.IconAndName
+  if not header or not header.Icon or header.CompanionChartButton then
+    return
+  end
+
+  local button = CreateFrame("Button", nil, header)
+  local function UpdateClickArea()
+    local name = header.Text
+    local width = name and math.min(name:GetStringWidth(), name:GetWidth()) or 0
+    button:ClearAllPoints()
+    if width > 0 then
+      button:SetPoint("TOPLEFT", header.Icon, "TOPLEFT")
+      button:SetPoint("BOTTOMRIGHT", name, "BOTTOMLEFT", width, 0)
+    else
+      button:SetAllPoints(header.Icon)
+    end
+  end
+  UpdateClickArea()
+  if header.SetItem then
+    hooksecurefunc(header, "SetItem", UpdateClickArea)
+  end
+  button:RegisterForClicks("LeftButtonUp")
+  if button.SetPassThroughButtons then
+    button:SetPassThroughButtons("RightButton", "MiddleButton")
+  end
+  button:SetScript("OnEnter", function()
+    if header.OnEnter then header:OnEnter() end
+  end)
+  button:SetScript("OnLeave", function()
+    if header.OnLeave then header:OnLeave() end
+  end)
+  button:SetScript("OnClick", function()
+    Companion.OpenShoppingItemChart(header.itemKey, header.itemLink, header.Text and header.Text:GetText())
+  end)
+  header.CompanionChartButton = button
+end
+
 local function AttachShopping()
+  AttachShoppingChartButton(AuctionatorBuyItemFrame)
+  AttachShoppingChartButton(AuctionatorBuyCommodityFrame)
+  if Auctionator.Shopping.PurchaseHistory then
+    return
+  end
   MoveBackButton(AuctionatorBuyItemFrame)
   MoveBackButton(AuctionatorBuyCommodityFrame)
   local shopping = AuctionatorShoppingFrame
@@ -291,6 +336,11 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:SetScript("OnEvent", function(frame, event, first, second)
   if event == "PLAYER_LOGIN" then
+    frame:RegisterEvent("AUCTION_HOUSE_SHOW")
+    if Enum and Enum.PlayerInteractionType then
+      frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
+    end
+    AttachShopping()
     if Auctionator.Shopping.PurchaseHistory then
       ImportModifiedHistory()
       frame:RegisterEvent("PLAYER_LOGOUT")
@@ -302,15 +352,12 @@ eventFrame:SetScript("OnEvent", function(frame, event, first, second)
       Auctionator.Config.Set(viewOption, Auctionator.Constants.ShoppingListViews.Lists)
     end
 
-    frame:RegisterEvent("AUCTION_HOUSE_SHOW")
     frame:RegisterEvent("AUCTION_HOUSE_CLOSED")
     if Auctionator.Constants.IsLegacyAH and Auctionator.AH.PlaceAuctionBid then
       InstallLegacyHooks(frame)
     elseif C_AuctionHouse and C_AuctionHouse.GetAuctionInfoByID then
-      frame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
       InstallModernHooks(frame)
     end
-    AttachShopping()
   elseif event == "PLAYER_LOGOUT" then
     ImportModifiedHistory()
   elseif event == "AUCTION_HOUSE_SHOW" then

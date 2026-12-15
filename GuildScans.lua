@@ -13,7 +13,9 @@ end
 
 local function ConnectedMarket()
   local realm = Auctionator.State and Auctionator.State.CurrentRealm
-  if type(realm) ~= "string" or realm == "" then return "" end
+  if type(realm) ~= "string" or realm == "" then
+    return ""
+  end
   return (realm:lower():gsub("[%s|]", ""))
 end
 
@@ -23,7 +25,9 @@ end
 
 local function GuildStore()
   local guild, _, _, realm = GetGuildInfo("player")
-  if not guild then return end
+  if not guild then
+    return
+  end
   AUCTIONATOR_COMPANION_GUILD_HISTORY = AUCTIONATOR_COMPANION_GUILD_HISTORY or {}
   local id = Market() .. ":" .. (realm or GetNormalizedRealmName()) .. ":" .. guild
   local store = AUCTIONATOR_COMPANION_GUILD_HISTORY[id]
@@ -47,12 +51,16 @@ function Companion.GetSharedPrice(day, key)
   local store = GuildStore()
   local bucket = store and store.days[day]
   local entry = bucket and bucket[key]
-  if entry then return entry.price, entry.isLow, entry.sender, entry.scanTimestamp, entry.receivedAt end
+  if entry then
+    return entry.price, entry.isLow, entry.sender, entry.scanTimestamp, entry.receivedAt
+  end
 end
 
 function Companion.ForEachSharedItemName(callback)
   local store = GuildStore()
-  if not store then return end
+  if not store then
+    return
+  end
   if indexedStore ~= store or indexedDay ~= store.today or not sharedNames then
     indexedStore, indexedDay, sharedNames = store, store.today, {}
     for _, bucket in pairs(store.days) do
@@ -72,15 +80,21 @@ function Companion.FindSharedItemKey(query)
       match = key
     end
   end)
-  if ambiguous then return nil, true end
+  if ambiguous then
+    return nil, true
+  end
   return match
 end
 
 local function Send(payload)
-  if #payload > MESSAGE_LIMIT then return false end
+  if #payload > MESSAGE_LIMIT then
+    return false
+  end
   local result = C_ChatInfo.SendAddonMessage(PREFIX, payload, "GUILD")
   local enum = Enum and Enum.SendAddonMessageResult
-  if type(result) == "number" then return result == (enum and enum.Success or 0) end
+  if type(result) == "number" then
+    return result == (enum and enum.Success or 0)
+  end
   return result ~= false
 end
 
@@ -89,10 +103,16 @@ local function CountLabel(import)
 end
 
 function Companion.RequestShared(onProgress)
-  if not registered or not IsInGuild() or not GuildStore() then return "Guild messaging is unavailable." end
-  if pending then return "A guild import is already running." end
+  if not registered or not IsInGuild() or not GuildStore() then
+    return "Guild messaging is unavailable."
+  end
+  if pending then
+    return "A guild import is already running."
+  end
   local now = GetTime()
-  if lastRequest and now - lastRequest < IDLE_TIMEOUT then return "Try again in a few seconds." end
+  if lastRequest and now - lastRequest < IDLE_TIMEOUT then
+    return "Try again in a few seconds."
+  end
   lastRequest = now
   local nonce = ("%08x%04x"):format(math.floor(time() % 2147483647), math.random(0, 65535))
   local days = {}
@@ -253,7 +273,9 @@ end
 
 local function ReadPrices(import, data, sender)
   local store = GuildStore()
-  if not store then return end
+  if not store then
+    return
+  end
   local receivedAt = time()
   for key, name, samples in data:gmatch("([^,;]+),([^,;]*),([^;]+);") do
     if IsField(key) and (name == "" or IsField(name)) then
@@ -310,11 +332,17 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
     end
     return
   end
-  if prefix ~= PREFIX or channel ~= "GUILD" or #message > MESSAGE_LIMIT then return end
+  if prefix ~= PREFIX or channel ~= "GUILD" or #message > MESSAGE_LIMIT then
+    return
+  end
   local name, realm = UnitFullName("player")
-  if not sender or sender == name or sender == name .. "-" .. (realm or GetNormalizedRealmName()) then return end
+  if not sender or sender == name or sender == name .. "-" .. (realm or GetNormalizedRealmName()) then
+    return
+  end
   local kind, market, nonce, data = message:match("^([QBDEX])|([^|]+)|(%x+)|?(.*)$")
-  if not nonce or #nonce ~= 12 then return end
+  if not nonce or #nonce ~= 12 then
+    return
+  end
   if kind == "Q" then
     if market == Market() or (data ~= "" and data == ConnectedMarket()) then
       StartExport(nonce, market)
@@ -324,7 +352,9 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
     return
   end
   local import = pending
-  if market ~= Market() or not import or nonce ~= import.nonce then return end
+  if market ~= Market() or not import or nonce ~= import.nonce then
+    return
+  end
   if kind == "X" then
     if data == "market" then import.otherMarket = true end
     if data == "busy" then import.busy = true end
@@ -349,7 +379,9 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   if kind == "D" then
     local index, payload = data:match("^(%d+)|(.+)$")
     index = tonumber(index)
-    if not index or stream.seen[index] then return end
+    if not index or stream.seen[index] then
+      return
+    end
     stream.seen[index] = true
     stream.count = stream.count + 1
     ReadPrices(import, payload, sender)

@@ -49,7 +49,9 @@ function Companion.GetRecordedScanRange(day, key)
   local bucket = store and store[day]
   local scans = bucket and bucket[key]
   local last = scans and scans[#scans]
-  if last then return last[4], last[5], last[1] end
+  if last then
+    return last[4], last[5], last[1]
+  end
 end
 
 function Companion.GetScanTimeline(key, day)
@@ -104,7 +106,9 @@ function Companion.GetHourlySeries(key)
       timestamp = firstHour + (index - 1) * hourSeconds, hourly = true, scans = {},
     }
   end
-  if not key then return hours end
+  if not key then
+    return hours
+  end
 
   for _, day in ipairs(Companion.GetDays(now, 3)) do
     for _, scan in ipairs(Companion.GetScanTimeline(key, day)) do
@@ -128,7 +132,9 @@ end
 
 function Companion.SelectScan(scans, fraction, hourly)
   local count = #scans
-  if count == 0 then return end
+  if count == 0 then
+    return
+  end
   local index = math.min(count, math.floor(fraction * count) + 1)
   if hourly then
     local distance

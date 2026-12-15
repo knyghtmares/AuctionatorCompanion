@@ -30,12 +30,16 @@ end
 
 local function LocalMetadata(key, itemID)
   local name, _, quality, _, _, _, _, _, _, icon = C_Item.GetItemInfo(itemID)
-  if not name then return end
+  if not name then
+    return
+  end
   local suffixKey = key:match("^gr:%d+:(.+)$")
   if suffixKey then
     local labels = Auctionator.Utilities.SuffixLabels
     local suffix = labels and labels[tonumber(suffixKey)] or suffixKey
-    if not suffix or suffix:match("^%d+$") then return end
+    if not suffix or suffix:match("^%d+$") then
+      return
+    end
     name = name .. " " .. suffix
   end
   return { name = name, quality = quality, icon = icon }
@@ -50,13 +54,17 @@ local function Remember(key, item)
 end
 
 function Companion.RememberSelectedItem(key, name)
-  if type(name) ~= "string" or name == "" or Companion.GetItemMetadata(key) then return end
+  if type(name) ~= "string" or name == "" or Companion.GetItemMetadata(key) then
+    return
+  end
   local itemID = ItemID(key)
   Remember(key, (itemID and LocalMetadata(key, itemID)) or { name = name })
 end
 
 function Companion.RememberLiveItem(key, name, link)
-  if type(name) ~= "string" or name == "" then return end
+  if type(name) ~= "string" or name == "" then
+    return
+  end
   local itemID = ItemID(key)
   local item = (itemID and LocalMetadata(key, itemID)) or {}
   local old = Companion.GetItemMetadata(key)
@@ -83,19 +91,27 @@ local function ReadNext(ticker)
 end
 
 function Companion.LearnScannedItem(key)
-  if Companion.GetItemMetadata(key) then return end
+  if Companion.GetItemMetadata(key) then
+    return
+  end
   local itemID = ItemID(key)
-  if not itemID then return end
+  if not itemID then
+    return
+  end
   local cached = C_Item.IsItemDataCachedByID and C_Item.IsItemDataCachedByID(itemID)
   if cached then
     local item = LocalMetadata(key, itemID)
     if item then Remember(key, item) end
     return
   end
-  if not C_Item.RequestLoadItemDataByID then return end
+  if not C_Item.RequestLoadItemDataByID then
+    return
+  end
 
   local keys = pending[itemID]
-  if keys == false then return end
+  if keys == false then
+    return
+  end
   if not keys then
     keys = {}
     pending[itemID] = keys
@@ -107,7 +123,9 @@ function Companion.LearnScannedItem(key)
 end
 
 function Companion.PrimeItemNames()
-  if primed then return end
+  if primed then
+    return
+  end
   primed = true
   for key in Companion.IterateShareableKeys() do Companion.LearnScannedItem(key) end
 end
@@ -116,9 +134,13 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 events:SetScript("OnEvent", function(_, _, itemID, success)
   local keys = pending[itemID]
-  if not keys then return end
+  if not keys then
+    return
+  end
   if success then pending[itemID] = nil else pending[itemID] = false end
-  if not success then return end
+  if not success then
+    return
+  end
   for key in pairs(keys) do
     local item = LocalMetadata(key, itemID)
     if item then Remember(key, item) end

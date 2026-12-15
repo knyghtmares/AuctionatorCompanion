@@ -33,7 +33,9 @@ function Companion.PaintBar(column, source)
   column.bar:SetShown(source ~= nil)
   column.barEdge:SetShown(source ~= nil)
   column.barLight:SetShown(source ~= nil)
-  if not source then return end
+  if not source then
+    return
+  end
 
   local shade
   if source == "Your latest scan" or source == "Your Auctionator scan" then

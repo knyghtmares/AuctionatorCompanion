@@ -11,7 +11,9 @@ local function TickStep(maximum)
   local magnitude = 10 ^ math.floor(math.log10(target))
   for _, multiple in ipairs({1, 2, 2.5, 5, 10}) do
     local step = math.ceil(multiple * magnitude)
-    if step >= target then return step end
+    if step >= target then
+      return step
+    end
   end
 end
 
