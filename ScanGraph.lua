@@ -120,12 +120,26 @@ function Companion.GetSeries(key, count, omitShared)
         day.guildPrice = {price = shared, character = sender, scanTimestamp = scanTimestamp, receivedAt = receivedAt}
       end
     end
-    if own then
-      local scanLow, scanHigh, ownTime = Companion.GetRecordedScanRange(day.key, key)
+    local accountPrice, character, accountTime, supply, accountLow, accountHigh
+    if not omitShared then
+      accountPrice, character, accountTime, supply, accountLow, accountHigh = Companion.GetAccountScanRange(day.key, key)
+    end
+    local ownLow, ownHigh, ownTime
+    if own then ownLow, ownHigh, ownTime = Companion.GetRecordedScanRange(day.key, key) end
+    if accountPrice then
+      day.low = math.min(day.low or accountLow, accountLow)
+      day.high = math.max(day.high or accountHigh, accountHigh)
+      if not supply then supply = day.supply end
+      if supply then day.supply = math.max(day.supply or 0, supply) end
+    end
+    if own and (not accountTime or ownTime and ownTime >= accountTime) then
       day.scanTimestamp = ownTime
       day.price, day.source, day.character = own, "Your latest scan", playerName
-      day.low = math.min(day.low or own, scanLow or own)
-      day.high = math.max(day.high or own, scanHigh or own)
+      day.low = math.min(day.low or own, ownLow or own)
+      day.high = math.max(day.high or own, ownHigh or own)
+    elseif accountPrice and (not day.scanTimestamp or accountTime >= day.scanTimestamp) then
+      day.price, day.source, day.character = accountPrice, "Account Auctionator scan", character
+      day.scanTimestamp = accountTime
     elseif shared and day.source ~= "PriceTracker latest sample" and (not sharedIsLow or not day.price) then
       day.price, day.character, day.fromGuild = shared, sender, true
       day.scanTimestamp, day.receivedAt = scanTimestamp, receivedAt

@@ -13,26 +13,55 @@ local function DayStart(timestamp)
   return time(fields)
 end
 
+local function MarketTimelines()
+  local name, realm = UnitFullName("player")
+  if not name then return end
+  local market = GetNormalizedRealmName() .. ":" .. (UnitFactionGroup("player") or "")
+  local character = name .. " " .. (realm and realm ~= "" and realm or GetNormalizedRealmName())
+  AUCTIONATOR_COMPANION_ACCOUNT_TIMELINES = AUCTIONATOR_COMPANION_ACCOUNT_TIMELINES or {}
+  local markets = AUCTIONATOR_COMPANION_ACCOUNT_TIMELINES
+  markets[market] = markets[market] or {}
+  return markets[market], character
+end
+
 local function ScanStore(now)
-  AUCTIONATOR_COMPANION_SCAN_TIMES = AUCTIONATOR_COMPANION_SCAN_TIMES or {}
-  local store = AUCTIONATOR_COMPANION_SCAN_TIMES
+  local timelines, character = MarketTimelines()
+  if not timelines then
+    AUCTIONATOR_COMPANION_SCAN_TIMES = AUCTIONATOR_COMPANION_SCAN_TIMES or {}
+    return AUCTIONATOR_COMPANION_SCAN_TIMES
+  end
+
+  if not timelines[character] then timelines[character] = {} end
+  local store = timelines[character]
   local today = DayKey(now)
   if keptDay ~= today then
     local keep = {}
     for _, day in ipairs(Companion.GetDays(now, 30)) do keep[day.key] = true end
-    for day in pairs(store) do
-      if not keep[day] then store[day] = nil end
+    for _, days in pairs(timelines) do
+      for day in pairs(days) do
+        if not keep[day] then days[day] = nil end
+      end
+    end
+    for day, bucket in pairs(AUCTIONATOR_COMPANION_SCAN_TIMES or {}) do
+      if keep[day] and not store[day] then store[day] = bucket end
     end
     keptDay = today
   end
   return store
 end
 
+local login = CreateFrame("Frame")
+login:RegisterEvent("PLAYER_LOGIN")
+login:SetScript("OnEvent", function() ScanStore(time()) end)
+
 function Companion.RecordScan(key, timestamp, price, supply)
   local store = ScanStore(timestamp)
   local day = DayKey(timestamp)
-  local bucket = store[day] or {}
-  store[day] = bucket
+  local bucket = store[day]
+  if not bucket then
+    bucket = {}
+    store[day] = bucket
+  end
   local scans = bucket[key] or {}
   bucket[key] = scans
   local previous = scans[#scans]
@@ -45,8 +74,8 @@ function Companion.RecordScan(key, timestamp, price, supply)
 end
 
 function Companion.GetRecordedScanRange(day, key)
-  local store = AUCTIONATOR_COMPANION_SCAN_TIMES
-  local bucket = store and store[day]
+  local store = ScanStore(time())
+  local bucket = store[day]
   local scans = bucket and bucket[key]
   local last = scans and scans[#scans]
   if last then
@@ -54,7 +83,25 @@ function Companion.GetRecordedScanRange(day, key)
   end
 end
 
-function Companion.GetScanTimeline(key, day)
+function Companion.GetAccountScanRange(day, key)
+  local timelines, current = MarketTimelines()
+  local latest, character, low, high
+  for name, days in pairs(timelines or {}) do
+    if name ~= current then
+      local bucket = days[day]
+      local scans = bucket and (bucket[key] or bucket[tonumber(key)])
+      local last = scans and scans[#scans]
+      if last then
+        low = math.min(low or last[2], last[4] or last[2])
+        high = math.max(high or last[2], last[5] or last[2])
+        if not latest or last[1] > latest[1] then latest, character = last, name end
+      end
+    end
+  end
+  if latest then return latest[2], character, latest[1], latest[3], low, high end
+end
+
+function Companion.GetScanTimeline(key, day, includeAccount)
   local now = time()
   local store = ScanStore(now)
   local start = DayStart(day.timestamp)
@@ -72,15 +119,26 @@ function Companion.GetScanTimeline(key, day)
       end
     end
   end
-  local own = store[day.key]
-  for _, entry in ipairs(own and own[key] or {}) do
-    local timestamp, price, supply, low, high = unpack(entry, 1, 5)
-    if Companion.IsPrice(price) and type(timestamp) == "number"
-        and timestamp >= start and timestamp < finish and timestamp <= now then
-      byTime[timestamp] = {
-        timestamp = timestamp, price = price, supply = supply,
-        low = low, high = high, source = "Your Auctionator scan", character = playerName,
-      }
+  local function AddScans(bucket, character, source, skipExisting)
+    for _, entry in ipairs(bucket and (bucket[key] or bucket[tonumber(key)]) or {}) do
+      local timestamp, price, supply, low, high = unpack(entry, 1, 5)
+      if Companion.IsPrice(price) and type(timestamp) == "number"
+          and timestamp >= start and timestamp < finish and timestamp <= now
+          and (not skipExisting or not byTime[timestamp]) then
+        byTime[timestamp] = {
+          timestamp = timestamp, price = price, supply = supply,
+          low = low, high = high, source = source, character = character,
+        }
+      end
+    end
+  end
+  AddScans(store[day.key], playerName, "Your Auctionator scan")
+  if includeAccount then
+    local timelines, current = MarketTimelines()
+    for character, days in pairs(timelines or {}) do
+      if character ~= current then
+        AddScans(days[day.key], character, "Account Auctionator scan", true)
+      end
     end
   end
   for _, scan in pairs(byTime) do scans[#scans + 1] = scan end
@@ -124,11 +182,11 @@ function Companion.GetHourlySeries(key)
         source = isLow and "Guild daily low" or "Guild scan",
       }
     end
-    for _, scan in ipairs(Companion.GetScanTimeline(key, day)) do
+    for _, scan in ipairs(Companion.GetScanTimeline(key, day, true)) do
       local hour = hours[math.floor((scan.timestamp - firstHour) / hourSeconds) + 1]
       if hour then
-        hour.low = math.min(hour.low or scan.price, scan.scanLow)
-        hour.high = math.max(hour.high or scan.price, scan.scanHigh)
+        hour.low = math.min(hour.low or scan.price, scan.price)
+        hour.high = math.max(hour.high or scan.price, scan.price)
         hour.price, hour.source = scan.price, scan.source
         if scan.supply ~= nil then hour.supply = math.max(hour.supply or 0, scan.supply) end
         hour.character, hour.scanTimestamp = scan.character, scan.timestamp

@@ -66,7 +66,7 @@ local function Refresh()
   elseif maximum > 0 then
     status:SetText(hourly and "Each dot is a scan. Hover to compare prices within an hour." or "Move across a day to compare its recorded scans.")
   elseif selectedKey then
-    status:SetText(hourly and "No timed scans in the last 24 hours." or "No price history recorded for this item.")
+    status:SetText(hourly and "No timed scans in the last 24 hours. Use Live search to record one." or "No price history recorded for this item.")
   else
     status:SetText("Enter an item link or ID, or right-click an item in Shopping.")
   end
@@ -343,7 +343,7 @@ local function UpdateChartHover(column)
   local newDay = column.hoverDay ~= day
   if newDay then
     column.hoverDay = day
-    column.hoverScans = day.scans or Companion.GetScanTimeline(selectedKey, day)
+    column.hoverScans = day.scans or Companion.GetScanTimeline(selectedKey, day, true)
   elseif column.hoverX == cursor then
     return
   end

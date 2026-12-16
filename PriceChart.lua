@@ -3,7 +3,7 @@ local TICK_COUNT = 4
 local BASELINE = 22
 local MIN_AXIS_WIDTH = 36
 local AXIS_LABEL_GAP = 6
-local PRICE_COLOR = {0.38, 0.83, 0.92}
+local PRICE_COLOR = {0.40, 0.86, 0.94}
 
 local function TickStep(maximum)
   local target = math.max(1, maximum / TICK_COUNT)
@@ -57,7 +57,7 @@ function Companion.CreatePriceOverlay(graph)
   plot:SetPoint("BOTTOMRIGHT", -MIN_AXIS_WIDTH, 0)
   if plot.SetBackdrop then
     plot:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12 })
-    plot:SetBackdropBorderColor(0.62, 0.57, 0.47, 1)
+    plot:SetBackdropBorderColor(0.46, 0.43, 0.37, 1)
   end
   local shadow = graph:CreateTexture(nil, "BACKGROUND", nil, -2)
   shadow:SetPoint("TOPLEFT", plot, "TOPLEFT", -3, 3)
@@ -80,7 +80,7 @@ function Companion.CreatePriceOverlay(graph)
   local grid, labels = {}, {}
   for index = 1, TICK_COUNT do
     local line = graph:CreateTexture(nil, "BORDER")
-    line:SetColorTexture(0.70, 0.73, 0.78, 0.17)
+    line:SetColorTexture(0.63, 0.73, 0.82, 0.12)
     line:SetHeight(1)
     grid[index] = line
     local label = graph:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -96,7 +96,7 @@ function Companion.CreatePriceOverlay(graph)
   local layer = CreateFrame("Frame", nil, graph)
   layer:SetAllPoints()
   layer:SetFrameLevel(graph:GetFrameLevel() + 3)
-  local supplyBars, ranges, dots, segments = {}, {}, {}, {}
+  local supplyBars, ranges, dots, halos, segments = {}, {}, {}, {}, {}
 
   local function Texture(pool, index, sublevel, r, g, b, a)
     local texture = pool[index]
@@ -115,21 +115,31 @@ function Companion.CreatePriceOverlay(graph)
       local y = bottom + plotHeight * price / ceiling
       dotsUsed = dotsUsed + 1
       local dot = Texture(dots, dotsUsed, 3, PRICE_COLOR[1], PRICE_COLOR[2], PRICE_COLOR[3], 1)
+      local halo = Texture(halos, dotsUsed, 2, PRICE_COLOR[1], PRICE_COLOR[2], PRICE_COLOR[3], 0.18)
+      halo:SetSize(8, 8)
+      halo:SetPoint("CENTER", graph, "BOTTOMLEFT", x, y)
+      halo:Show()
       dot:SetSize(4, 4)
       dot:SetPoint("CENTER", graph, "BOTTOMLEFT", x, y)
       dot:Show()
       if lastX and (lastX ~= x or lastY ~= y) then
         linesUsed = linesUsed + 1
-        local line = segments[linesUsed]
-        if not line then
-          line = layer:CreateLine(nil, "ARTWORK", nil, 2)
-          line:SetThickness(1.7)
+        local strokes = segments[linesUsed]
+        if not strokes then
+          local glow = layer:CreateLine(nil, "ARTWORK", nil, 1)
+          glow:SetThickness(5)
+          glow:SetColorTexture(PRICE_COLOR[1], PRICE_COLOR[2], PRICE_COLOR[3], 0.15)
+          local line = layer:CreateLine(nil, "ARTWORK", nil, 2)
+          line:SetThickness(2)
           line:SetColorTexture(unpack(PRICE_COLOR))
-          segments[linesUsed] = line
+          strokes = {glow, line}
+          segments[linesUsed] = strokes
         end
-        line:SetStartPoint("BOTTOMLEFT", graph, lastX, lastY)
-        line:SetEndPoint("BOTTOMLEFT", graph, x, y)
-        line:Show()
+        for _, line in ipairs(strokes) do
+          line:SetStartPoint("BOTTOMLEFT", graph, lastX, lastY)
+          line:SetEndPoint("BOTTOMLEFT", graph, x, y)
+          line:Show()
+        end
       end
       lastX, lastY = x, y
     end
@@ -150,7 +160,7 @@ function Companion.CreatePriceOverlay(graph)
         range = {}
         for part = 1, 3 do
           local mark = layer:CreateTexture(nil, "ARTWORK", nil, 1)
-          mark:SetColorTexture(0.94, 0.75, 0.47, 0.66)
+          mark:SetColorTexture(0.96, 0.77, 0.51, 0.74)
           range[part] = mark
         end
         ranges[index] = range
@@ -183,8 +193,13 @@ function Companion.CreatePriceOverlay(graph)
         lastX, lastY = nil, nil
       end
     end
-    for index = dotsUsed + 1, #dots do dots[index]:Hide() end
-    for index = linesUsed + 1, #segments do segments[index]:Hide() end
+    for index = dotsUsed + 1, #dots do
+      dots[index]:Hide()
+      halos[index]:Hide()
+    end
+    for index = linesUsed + 1, #segments do
+      for _, line in ipairs(segments[index]) do line:Hide() end
+    end
   end
   return function(series, width, height)
     local maximum, maxSupply, high, low = 0, 0
