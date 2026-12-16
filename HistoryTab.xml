@@ -1,0 +1,7 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/">
+  <Frame name="AuctionatorCompanionHistoryTemplate" virtual="true">
+    <Scripts>
+      <OnLoad>AuctionatorCompanionHistory_OnLoad(self)</OnLoad>
+    </Scripts>
+  </Frame>
+</Ui>

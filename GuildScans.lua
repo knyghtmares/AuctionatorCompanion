@@ -1,0 +1,361 @@
+local _, Companion = ...
+local PREFIX = "ACompHistory3"
+local MESSAGE_LIMIT = 230
+local IDLE_TIMEOUT = 20
+local SEND_INTERVAL = 0.8
+local pending, outgoing, lastRequest
+local registered
+local indexedStore, indexedDay, sharedNames
+
+local function Market()
+  return GetNormalizedRealmName() .. ":" .. (UnitFactionGroup("player") or "")
+end
+
+local function ConnectedMarket()
+  local realm = Auctionator.State and Auctionator.State.CurrentRealm
+  if type(realm) ~= "string" or realm == "" then return "" end
+  return (realm:lower():gsub("[%s|]", ""))
+end
+
+local function IsField(value)
+  return type(value) == "string" and #value > 0 and #value <= 100 and not value:find("[|,;%c]")
+end
+
+local function GuildStore()
+  local guild, _, _, realm = GetGuildInfo("player")
+  if not guild then return end
+  AUCTIONATOR_COMPANION_GUILD_HISTORY = AUCTIONATOR_COMPANION_GUILD_HISTORY or {}
+  local id = Market() .. ":" .. (realm or GetNormalizedRealmName()) .. ":" .. guild
+  local store = AUCTIONATOR_COMPANION_GUILD_HISTORY[id]
+  if not store then
+    store = { days = {} }
+    AUCTIONATOR_COMPANION_GUILD_HISTORY[id] = store
+  end
+  local today = date("%Y-%m-%d", time())
+  if store.today ~= today then
+    local keep = {}
+    for _, day in ipairs(Companion.GetDays(time(), 30)) do keep[day.key] = true end
+    for day in pairs(store.days) do
+      if not keep[day] then store.days[day] = nil end
+    end
+    store.today = today
+  end
+  return store
+end
+
+function Companion.GetSharedPrice(day, key)
+  local store = GuildStore()
+  local bucket = store and store.days[day]
+  local entry = bucket and bucket[key]
+  if entry then return entry.price, entry.isLow, entry.sender, entry.scanTimestamp, entry.receivedAt end
+end
+
+function Companion.ForEachSharedItemName(callback)
+  local store = GuildStore()
+  if not store then return end
+  if indexedStore ~= store or indexedDay ~= store.today or not sharedNames then
+    indexedStore, indexedDay, sharedNames = store, store.today, {}
+    for _, bucket in pairs(store.days) do
+      for key, entry in pairs(bucket) do
+        if entry.name then sharedNames[key] = entry.name end
+      end
+    end
+  end
+  for key, name in pairs(sharedNames) do callback(key, name) end
+end
+
+function Companion.FindSharedItemKey(query)
+  local match, ambiguous
+  Companion.ForEachSharedItemName(function(key, name)
+    if name:lower() == query then
+      if match and match ~= key then ambiguous = true end
+      match = key
+    end
+  end)
+  if ambiguous then return nil, true end
+  return match
+end
+
+local function Send(payload)
+  if #payload > MESSAGE_LIMIT then return false end
+  local result = C_ChatInfo.SendAddonMessage(PREFIX, payload, "GUILD")
+  local enum = Enum and Enum.SendAddonMessageResult
+  if type(result) == "number" then return result == (enum and enum.Success or 0) end
+  return result ~= false
+end
+
+local function CountLabel(import)
+  return ("%d items, %d item-day prices"):format(import.itemCount, import.priceCount)
+end
+
+function Companion.RequestShared(onProgress)
+  if not registered or not IsInGuild() or not GuildStore() then return "Guild messaging is unavailable." end
+  if pending then return "A guild import is already running." end
+  local now = GetTime()
+  if lastRequest and now - lastRequest < IDLE_TIMEOUT then return "Try again in a few seconds." end
+  lastRequest = now
+  local nonce = ("%08x%04x"):format(math.floor(time() % 2147483647), math.random(0, 65535))
+  local days = {}
+  for _, day in ipairs(Companion.GetDays(time(), 30)) do days[day.key] = true end
+  local import = {
+    nonce = nonce, active = {}, senders = {}, days = days, seen = {}, itemCount = 0, priceCount = 0,
+    started = now, lastActivity = now, lastUpdate = now, progress = onProgress,
+  }
+  pending = import
+  if not Send(table.concat({"Q", Market(), nonce, ConnectedMarket()}, "|")) then
+    pending, lastRequest = nil, nil
+    return "WoW could not send the guild request. Try again shortly."
+  end
+  C_Timer.NewTicker(2, function(ticker)
+    if pending ~= import then ticker:Cancel(); return end
+    local current = GetTime()
+    if current - import.lastActivity >= IDLE_TIMEOUT or
+        (import.hadSender and not next(import.active) and current - import.started >= 6) then
+      local active = next(import.active)
+      pending = nil
+      ticker:Cancel()
+      if import.priceCount > 0 then
+        local partial = active ~= nil or import.failed
+        for _, sender in pairs(import.senders) do
+          if sender.expected and sender.count ~= sender.expected then partial = true end
+        end
+        local state = partial and "Import incomplete. Saved " or "Guild import saved "
+        import.progress(state .. CountLabel(import) .. ".")
+      else
+        if import.failed then
+          import.progress("A guildmate replied, but WoW could not complete the transfer.")
+        elseif import.hadSender then
+          import.progress("Guildmates replied, but no compatible price records arrived.")
+        elseif import.otherMarket then
+          import.progress("Guildmates replied from a different Auction House market.")
+        elseif import.busy then
+          import.progress("Guildmates are busy sending another import. Try again shortly.")
+        else
+          import.progress("No guildmates replied. Check that they are online with Companion installed.")
+        end
+      end
+    end
+  end)
+  return "Waiting for guild scan history across all items."
+end
+
+local function ExportRecords()
+  local nextKey = Companion.IterateShareableKeys()
+  return coroutine.wrap(function()
+    for key in nextKey do
+      if IsField(key) then
+        local name = Companion.GetShareableItemName(key)
+        if not IsField(name) then name = "" end
+        local records = {}
+        for _, day in ipairs(Companion.GetSeries(key, 30, true)) do
+          if day.price then
+            local source = (day.source == "Your latest scan" or day.source == "PriceTracker latest sample")
+              and "S" or "L"
+            local record = ("%s%s%.0f"):format(day.key:gsub("-", ""), source, day.price)
+            if day.scanTimestamp then record = record .. ("@%.0f"):format(day.scanTimestamp) end
+            records[#records + 1] = record
+          end
+        end
+        coroutine.yield(key, name, records)
+      else
+        coroutine.yield()
+      end
+    end
+    coroutine.yield(false)
+  end)
+end
+
+local function StartExport(nonce, market)
+  if outgoing then
+    Send(table.concat({"X", market, nonce, "busy"}, "|"))
+    return
+  end
+  local dataPrefix = table.concat({"D", market, nonce}, "|")
+  local begin = table.concat({"B", market, nonce}, "|")
+  local iterator = ExportRecords()
+  local key, name, records, index
+  local queued, complete, failures
+  local ticks, sent = 0, 0
+  failures = 0
+  outgoing = true
+  Send(begin)
+
+  C_Timer.NewTicker(SEND_INTERVAL, function(ticker)
+    local function Stop()
+      ticker:Cancel()
+      outgoing = nil
+    end
+    local function Fail()
+      Send(table.concat({"X", market, nonce, "failed"}, "|"))
+      Stop()
+    end
+    if not IsInGuild() then Stop(); return end
+    ticks = ticks + 1
+
+    if not queued and not complete then
+      local header = dataPrefix .. "|" .. (sent + 1) .. "|"
+      local payload = header
+      -- Bound the number of database keys examined per tick and the packet size.
+      for _ = 1, 40 do
+        if not records or index > #records then
+          local ok
+          ok, key, name, records = pcall(iterator)
+          if not ok then Fail(); return end
+          index = 1
+          if key == false then
+            complete = true
+            break
+          end
+        end
+        if records and records[index] then
+          local rowHeader = key .. "," .. name .. ","
+          local sample = records[index]
+          if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
+            name = ""
+            rowHeader = key .. ",,"
+          end
+          if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
+            index = index + 1
+          else
+            if #payload + #rowHeader + #sample + 1 > MESSAGE_LIMIT then break end
+            payload = payload .. rowHeader .. sample
+            index = index + 1
+            while records[index] and #payload + #records[index] + 2 <= MESSAGE_LIMIT do
+              payload = payload .. "," .. records[index]
+              index = index + 1
+            end
+            payload = payload .. ";"
+          end
+        end
+      end
+      if payload ~= header then queued = payload end
+    end
+
+    if queued then
+      if Send(queued) then
+        sent = sent + 1
+        queued, failures = nil, 0
+      else
+        failures = failures + 1
+      end
+    elseif complete then
+      if Send(table.concat({"E", market, nonce, sent}, "|")) then
+        Stop()
+      else
+        failures = failures + 1
+      end
+    elseif ticks % 10 == 0 then
+      Send(begin)
+    end
+    if failures >= 12 then Fail() end
+  end)
+end
+
+local function ReadPrices(import, data, sender)
+  local store = GuildStore()
+  if not store then return end
+  local receivedAt = time()
+  for key, name, samples in data:gmatch("([^,;]+),([^,;]*),([^;]+);") do
+    if IsField(key) and (name == "" or IsField(name)) then
+      for record in samples:gmatch("[^,]+") do
+        local year, month, day, source, price, timestamp = record:match("^(%d%d%d%d)(%d%d)(%d%d)([SL])(%d+)@?(%d*)$")
+        if year then
+          local dateKey = year .. "-" .. month .. "-" .. day
+          price = tonumber(price)
+          timestamp = tonumber(timestamp)
+          if timestamp and (timestamp < receivedAt - 32 * 86400 or timestamp > receivedAt + 300) then
+            timestamp = nil
+          end
+          if import.days[dateKey] and Companion.IsPrice(price) then
+            local bucket = store.days[dateKey] or {}
+            store.days[dateKey] = bucket
+            local old = bucket[key]
+            local isLow = source == "L"
+            local samePrice = old and old.price == price and old.isLow == isLow
+            local newer = samePrice and timestamp and (not old.scanTimestamp or timestamp > old.scanTimestamp)
+            if not old or (old.isLow and not isLow) or (old.isLow == isLow and price < old.price) or newer then
+              bucket[key] = {
+                price = price, isLow = isLow, name = name ~= "" and name or (old and old.name),
+                sender = sender, scanTimestamp = timestamp, receivedAt = receivedAt,
+              }
+            else
+              if name ~= "" and not old.name then old.name = name end
+              if not old.sender and samePrice then
+                old.sender, old.receivedAt = sender, receivedAt
+              end
+            end
+            if indexedStore == store and sharedNames and name ~= "" then sharedNames[key] = name end
+            if not import.seen[key] then
+              import.seen[key] = {}
+              import.itemCount = import.itemCount + 1
+            end
+            if not import.seen[key][dateKey] then
+              import.seen[key][dateKey] = true
+              import.priceCount = import.priceCount + 1
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:SetScript("OnEvent", function(self, event, prefix, message, channel, sender)
+  if event == "PLAYER_LOGIN" then
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix and C_ChatInfo.SendAddonMessage then
+      registered = C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+      if registered then self:RegisterEvent("CHAT_MSG_ADDON") end
+    end
+    return
+  end
+  if prefix ~= PREFIX or channel ~= "GUILD" or #message > MESSAGE_LIMIT then return end
+  local name, realm = UnitFullName("player")
+  if not sender or sender == name or sender == name .. "-" .. (realm or GetNormalizedRealmName()) then return end
+  local kind, market, nonce, data = message:match("^([QBDEX])|([^|]+)|(%x+)|?(.*)$")
+  if not nonce or #nonce ~= 12 then return end
+  if kind == "Q" then
+    if market == Market() or (data ~= "" and data == ConnectedMarket()) then
+      StartExport(nonce, market)
+    else
+      Send(table.concat({"X", market, nonce, "market"}, "|"))
+    end
+    return
+  end
+  local import = pending
+  if market ~= Market() or not import or nonce ~= import.nonce then return end
+  if kind == "X" then
+    if data == "market" then import.otherMarket = true end
+    if data == "busy" then import.busy = true end
+    if data == "failed" then
+      import.hadSender, import.failed = true, true
+      import.active[sender] = nil
+    end
+    return
+  end
+  local now = GetTime()
+  import.lastActivity = now
+  local stream = import.senders[sender] or { count = 0, seen = {} }
+  import.senders[sender] = stream
+  if kind == "B" or kind == "D" then
+    if not import.hadSender then import.progress("Guildmate connected. Receiving saved prices...") end
+    import.hadSender = true
+    if not stream.expected then import.active[sender] = true end
+  elseif kind == "E" then
+    stream.expected = tonumber(data)
+    import.active[sender] = nil
+  end
+  if kind == "D" then
+    local index, payload = data:match("^(%d+)|(.+)$")
+    index = tonumber(index)
+    if not index or stream.seen[index] then return end
+    stream.seen[index] = true
+    stream.count = stream.count + 1
+    ReadPrices(import, payload, sender)
+    if now - import.lastUpdate >= 2 then
+      import.lastUpdate = now
+      import.progress("Importing guild scans: " .. CountLabel(import) .. ".")
+    end
+  end
+end)
