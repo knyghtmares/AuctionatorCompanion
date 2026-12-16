@@ -2,7 +2,9 @@ local _, Companion = ...
 local PREFIX = "ACompHistory3"
 local MESSAGE_LIMIT = 230
 local IDLE_TIMEOUT = 20
-local SEND_INTERVAL = 0.8
+local SEND_INTERVAL = 0.35
+local HEARTBEAT_INTERVAL = 8
+local SEND_FAILURE_TIMEOUT = 10
 local pending, outgoing, lastRequest
 local registered
 local indexedStore, indexedDay, sharedNames
@@ -119,7 +121,7 @@ function Companion.RequestShared(onProgress)
     return "Guild messaging is unavailable."
   end
   if pending then
-    return "A guild import is already running.", pending.report
+    return "A guild import is already running."
   end
   local now = GetTime()
   if lastRequest and now - lastRequest < IDLE_TIMEOUT then
@@ -132,7 +134,7 @@ function Companion.RequestShared(onProgress)
   local import = {
     nonce = nonce, active = {}, senders = {}, days = days, seen = {}, itemCount = 0, priceCount = 0,
     started = now, lastActivity = now, lastUpdate = now, progress = onProgress,
-    report = {received = 0, saved = {}, responders = {}},
+    received = 0, saved = 0,
   }
   pending = import
   if not Send(table.concat({"Q", Market(), nonce, ConnectedMarket()}, "|")) then
@@ -147,15 +149,13 @@ function Companion.RequestShared(onProgress)
       local active = next(import.active)
       pending = nil
       ticker:Cancel()
-      local report = import.report
-      report.finished = true
       local partial = active ~= nil or import.failed
       for _, sender in pairs(import.senders) do
         if sender.expected and sender.count ~= sender.expected then partial = true end
       end
       local message
-      if report.received > 0 then
-        local saved = #report.saved
+      if import.received > 0 then
+        local saved = import.saved
         if partial then
           message = ("Import incomplete. Saved %d price updates."):format(saved)
         elseif saved == 0 then
@@ -174,10 +174,10 @@ function Companion.RequestShared(onProgress)
       else
         message = "No guildmates replied. They must be online and running Companion."
       end
-      import.progress(message, report)
+      import.progress(message, nil, not partial and import.hadSender == true and next(import.senders) ~= nil)
     end
   end)
-  return "Waiting for guild scan history across all items.", import.report
+  return "Waiting for guild scan history across all items.", true
 end
 
 local function ExportRecords()
@@ -215,9 +215,10 @@ local function StartExport(nonce, market)
   local begin = table.concat({"B", market, nonce}, "|")
   local iterator = ExportRecords()
   local key, name, records, index
-  local queued, complete, failures
-  local ticks, sent = 0, 0
-  failures = 0
+  local packets, complete, announced = {}, false, false
+  local sent = 0
+  local retryAt, firstFailure, retryDelay
+  local lastSignal = GetTime()
   outgoing = true
   Send(begin)
 
@@ -231,64 +232,84 @@ local function StartExport(nonce, market)
       Stop()
     end
     if not IsInGuild() then Stop(); return end
-    ticks = ticks + 1
+    local now = GetTime()
+    if retryAt and now < retryAt then return end
 
-    if not queued and not complete then
-      local header = dataPrefix .. "|" .. (sent + 1) .. "|"
-      local payload = header
-      -- Bound the number of database keys examined per tick and the packet size.
-      for _ = 1, 40 do
-        if not records or index > #records then
-          local ok
-          ok, key, name, records = pcall(iterator)
-          if not ok then Fail(); return end
-          index = 1
-          if key == false then
-            complete = true
-            break
-          end
-        end
-        if records and records[index] then
-          local rowHeader = key .. "," .. name .. ","
-          local sample = records[index]
-          if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
-            name = ""
-            rowHeader = key .. ",,"
-          end
-          if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
-            index = index + 1
-          else
-            if #payload + #rowHeader + #sample + 1 > MESSAGE_LIMIT then break end
-            payload = payload .. rowHeader .. sample
-            index = index + 1
-            while records[index] and #payload + #records[index] + 2 <= MESSAGE_LIMIT do
-              payload = payload .. "," .. records[index]
-              index = index + 1
+    if not complete then
+      for _ = 1, 16 do
+        local header = dataPrefix .. "|" .. (#packets + 1) .. "|"
+        local payload = header
+        -- Bound the number of database keys examined per tick and the packet size.
+        for _ = 1, 40 do
+          if not records or index > #records then
+            local ok
+            ok, key, name, records = pcall(iterator)
+            if not ok then Fail(); return end
+            index = 1
+            if key == false then
+              complete = true
+              break
             end
-            payload = payload .. ";"
+          end
+          if records and records[index] then
+            local rowHeader = key .. "," .. name .. ","
+            local sample = records[index]
+            if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
+              name = ""
+              rowHeader = key .. ",,"
+            end
+            if #header + #rowHeader + #sample + 1 > MESSAGE_LIMIT then
+              index = index + 1
+            else
+              if #payload + #rowHeader + #sample + 1 > MESSAGE_LIMIT then break end
+              payload = payload .. rowHeader .. sample
+              index = index + 1
+              while records[index] and #payload + #records[index] + 2 <= MESSAGE_LIMIT do
+                payload = payload .. "," .. records[index]
+                index = index + 1
+              end
+              payload = payload .. ";"
+            end
           end
         end
+        if payload ~= header then packets[#packets + 1] = payload end
+        if complete or payload == header then break end
       end
-      if payload ~= header then queued = payload end
     end
 
-    if queued then
-      if Send(queued) then
-        sent = sent + 1
-        queued, failures = nil, 0
+    local payload
+    if complete then
+      if not announced then
+        payload = begin .. "|" .. #packets
       else
-        failures = failures + 1
+        payload = packets[sent + 1] or table.concat({"E", market, nonce, sent}, "|")
       end
-    elseif complete then
-      if Send(table.concat({"E", market, nonce, sent}, "|")) then
-        Stop()
-      else
-        failures = failures + 1
-      end
-    elseif ticks % 10 == 0 then
-      Send(begin)
+    elseif now - lastSignal >= HEARTBEAT_INTERVAL then
+      payload = begin
     end
-    if failures >= 12 then Fail() end
+    if not payload then return end
+
+    if Send(payload) then
+      lastSignal = now
+      retryAt, firstFailure, retryDelay = nil, nil, nil
+      if complete then
+        if not announced then
+          announced = true
+        elseif sent < #packets then
+          sent = sent + 1
+        else
+          Stop()
+        end
+      end
+    else
+      firstFailure = firstFailure or now
+      if now - firstFailure >= SEND_FAILURE_TIMEOUT then
+        Fail()
+      else
+        retryDelay = math.min(2, (retryDelay or SEND_INTERVAL) * 2)
+        retryAt = now + retryDelay
+      end
+    end
   end)
 end
 
@@ -310,8 +331,7 @@ local function ReadPrices(import, data, sender)
             timestamp = nil
           end
           if import.days[dateKey] and Companion.IsPrice(price) then
-            local report = import.report
-            report.received = report.received + 1
+            import.received = import.received + 1
             local bucket = store.days[dateKey] or {}
             store.days[dateKey] = bucket
             local old = bucket[key]
@@ -323,9 +343,7 @@ local function ReadPrices(import, data, sender)
                 price = price, isLow = isLow, name = name ~= "" and name or (old and old.name),
                 sender = sender, scanTimestamp = timestamp, receivedAt = receivedAt,
               }
-              report.saved[#report.saved + 1] = {
-                key = key, day = dateKey, price = price, sender = sender, name = bucket[key].name,
-              }
+              import.saved = import.saved + 1
             else
               if name ~= "" and not old.name then old.name = name end
               if not old.sender and samePrice then
@@ -378,7 +396,6 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   if market ~= Market() or not import or nonce ~= import.nonce then
     return
   end
-  import.report.responders[sender] = true
   if kind == "X" then
     if data == "market" then import.otherMarket = true end
     if data == "busy" then import.busy = true end
@@ -392,8 +409,9 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   import.lastActivity = now
   local stream = import.senders[sender] or { count = 0, seen = {} }
   import.senders[sender] = stream
+  if kind == "B" then stream.total = tonumber(data) or stream.total end
   if kind == "B" or kind == "D" then
-    if not import.hadSender then import.progress("Guildmate connected. Receiving saved prices...", import.report) end
+    if not import.hadSender then import.progress("Guildmate connected. Receiving saved prices...") end
     import.hadSender = true
     if not stream.expected then import.active[sender] = true end
   elseif kind == "E" then
@@ -409,9 +427,20 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
     stream.seen[index] = true
     stream.count = stream.count + 1
     ReadPrices(import, payload, sender)
-    if now - import.lastUpdate >= 2 then
+    if stream.count == 1 or now - import.lastUpdate >= 0.5 then
       import.lastUpdate = now
-      import.progress("Importing guild scans: " .. CountLabel(import) .. ".", import.report)
+      local received, total, measurable = 0, 0, true
+      for _, peer in pairs(import.senders) do
+        local expected = peer.expected or peer.total
+        if not expected then
+          measurable = false
+          break
+        end
+        received = received + peer.count
+        total = total + expected
+      end
+      local percent = measurable and total > 0 and math.min(99, math.floor(received * 100 / total))
+      import.progress("Importing guild scans: " .. CountLabel(import) .. ".", percent)
     end
   end
 end)

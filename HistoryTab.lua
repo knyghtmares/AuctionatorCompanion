@@ -81,8 +81,10 @@ local function Refresh()
   topPrice:SetText(latestText ~= "" and latestText .. "      " .. rangeText or rangeText)
   supplyLabel:SetText(supply ~= nil and
     ("Supply  %s      Avg.  %s"):format(FormatLargeNumber(supply), FormatLargeNumber(average)) or "")
-  local labelEvery = hourly and 4 or (window == 7 and 1 or (window == 14 and 2 or 5))
-  for index, column in ipairs(bars) do
+  local plotWidth = spacing * count
+  local nextDateLeft = plotWidth
+  for index = #bars, 1, -1 do
+    local column = bars[index]
     local day = series[index]
     column:SetShown(day ~= nil)
     if day then
@@ -94,14 +96,15 @@ local function Refresh()
       end
       Companion.PaintBar(column, day.price and day.source)
       Companion.RenderHourlyScans(column, day.scans, spacing, height, ceiling)
-      local showDate = (index - 1) % labelEvery == 0 or index == count
+      local label = hourly and date("%I %p", day.timestamp):gsub("^0", "") or date("%m/%d", day.timestamp)
+      column.label:SetText(label)
+      local halfWidth = column.label:GetStringWidth() / 2
+      local inset = math.min(plotWidth / 2, halfWidth + 7)
+      local center = math.max(inset, math.min(plotWidth - inset, (index - 0.5) * spacing))
+      local showDate = index == count or center + halfWidth + 6 <= nextDateLeft
       column.label:SetShown(showDate)
       if showDate then
-        local label = hourly and date("%I %p", day.timestamp):gsub("^0", "") or date("%m/%d", day.timestamp)
-        column.label:SetText(label)
-        local plotWidth = spacing * count
-        local inset = math.min(plotWidth / 2, column.label:GetStringWidth() / 2 + 7)
-        local center = math.max(inset, math.min(plotWidth - inset, (index - 0.5) * spacing))
+        nextDateLeft = center - halfWidth
         column.label:SetPoint("BOTTOM", graph, "BOTTOMLEFT", center, 6)
       end
     end
@@ -609,6 +612,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   frame:SetPoint("TOPLEFT", 12, legacy and -37 or -40)
   frame:SetPoint("BOTTOMRIGHT", -20, 40)
   frame:HookScript("OnShow", QueueRefresh)
+  Companion.SetupHistoryResize(frame, legacy and AuctionFrame or frame:GetParent())
 
   -- Cover the Auction House's split background below the History toolbar.
   local bodyBackdrop = frame:CreateTexture(nil, "BACKGROUND")
@@ -628,10 +632,9 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   toolbarEdge:SetColorTexture(0.72, 0.55, 0.32, 0.32)
 
   local guildNotice
-  local function SetGuildStatus(message, report)
+  local function SetGuildStatus(message)
     guildStatus = message
     guildNotice:SetText(message)
-    if report then Companion.UpdateGuildImportReport(message, report) end
     QueueRefresh()
   end
   local sales = Button(frame, "Sale History", 122, function() SetMode("sales") end)
@@ -737,11 +740,31 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   end)
   liveSearch:SetPoint("LEFT", input, "RIGHT", 8, 0)
 
-  local request = Button(priceControls, "Fetch guild scans", 122, function()
+  local request
+  local function UpdateGuildFetch(message, percent, finished)
+    SetGuildStatus(message)
+    if finished == nil then
+      request:SetText(percent and ("%d%%"):format(percent) or "Scanning...")
+    else
+      request:SetText(finished and "Done Scanning" or "Fetch guild scans")
+      if finished then
+        C_Timer.After(2, function()
+          request:SetText("Fetch guild scans")
+          request:Enable()
+        end)
+      else
+        request:Enable()
+      end
+    end
+  end
+  request = Button(priceControls, "Fetch guild scans", 122, function()
     input:ClearFocus()
-    local message, report = Companion.RequestShared(SetGuildStatus)
-    SetGuildStatus(message, report)
-    Companion.ShowGuildImportReport(frame, message, report)
+    local message, started = Companion.RequestShared(UpdateGuildFetch)
+    SetGuildStatus(message)
+    if started then
+      request:SetText("0%")
+      request:Disable()
+    end
   end)
   request:SetPoint("RIGHT", priceControls, "BOTTOMRIGHT", -1, -24)
 
