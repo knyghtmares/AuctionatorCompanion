@@ -1,18 +1,20 @@
-## Interface: 120107, 120105, 16001, 50504, 38000, 20506, 11508, 11509
+## Interface: 16001
 ## Title: Auctionator Companion
 ## Notes: Auction House history, price charts and purchase records
-## Version: 1.4.6
+## Version: 1.4.13
 ## IconTexture: Interface\AddOns\AuctionatorCompanion\Media\CompanionIcon
 ## Dependencies: Auctionator
 ## OptionalDeps: Auctionator_PriceTracker
 ## SavedVariables: AUCTIONATOR_COMPANION_GUILD_HISTORY, AUCTIONATOR_COMPANION_ITEM_NAMES, AUCTIONATOR_COMPANION_MARKET_SNAPSHOTS, AUCTIONATOR_COMPANION_REMOTE_GUILD_CACHE
-## SavedVariablesPerCharacter: AUCTIONATOR_HISTORY_COMPANION, AUCTIONATOR_HISTORY_DAILY_SCANS, AUCTIONATOR_COMPANION_SCAN_TIMES
+## SavedVariablesPerCharacter: AUCTIONATOR_HISTORY_COMPANION, AUCTIONATOR_HISTORY_DAILY_SCANS, AUCTIONATOR_COMPANION_SCAN_TIMES, AUCTIONATOR_COMPANION_SELLING_HISTORY
 
 Theme.lua
 History.lua
+SellingHistory.lua
 ScanGraph.lua
 ScanTimeline.lua
 GuildScans.lua
+GuildImportReport.lua
 PriceChart.lua
 ItemNameLearning.lua
 LiveItemSearch.lua

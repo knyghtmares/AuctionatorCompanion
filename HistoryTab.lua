@@ -7,10 +7,10 @@ local knownNames = {}
 local itemNames = {}
 local pane, graph, status, heading, topPrice, supplyLabel, input
 local headingIcon, headingItemID, headerHitbox, purchaseButton
-local purchases, priceControls
+local purchases, sellingHistory, priceControls
 local bars = {}
 local hoveredColumn, hoverLine, hoverDot, hoverBand, hoverHalo, pulseStart
-local showingPurchases, refreshPending, renderPriceOverlay
+local historyView, refreshPending, renderPriceOverlay
 
 local function UpdateHeader()
   heading:SetText(selectedName or "Item price history")
@@ -37,7 +37,7 @@ local function UpdateHeader()
 end
 
 local function Refresh()
-  if not pane or not pane:IsVisible() or showingPurchases then
+  if not pane or not pane:IsVisible() or historyView ~= "charts" then
     return
   end
   local width, height = graph:GetWidth(), graph:GetHeight()
@@ -52,7 +52,7 @@ local function Refresh()
   local latest, change, supply, average, latestDay = Companion.GetPriceSummary(series)
   local attribution
   if latestDay and latestDay.character then
-    attribution = "Last scan by: " .. latestDay.character
+    attribution = (latestDay.fromGuild and "Latest chart price shared by: " or "Latest chart price recorded by: ") .. latestDay.character
     if latestDay.scanTimestamp then
       attribution = attribution .. "  ·  " .. date("%x %I:%M %p", latestDay.scanTimestamp)
     elseif latestDay.receivedAt then
@@ -256,10 +256,11 @@ local function Label(parent, font, anchor, target, relative, x, y)
   return label
 end
 
-local function SetMode(purchaseMode)
-  showingPurchases = purchaseMode
-  purchases:SetShown(purchaseMode)
-  priceControls:SetShown(not purchaseMode)
+local function SetMode(view)
+  historyView = view
+  purchases:SetShown(view == "purchases")
+  sellingHistory:SetShown(view == "sales")
+  priceControls:SetShown(view == "charts")
   QueueRefresh()
 end
 
@@ -413,6 +414,17 @@ local function UpdateChartHover(column)
   else
     GameTooltip:AddLine(day.hourly and "No scan recorded this hour" or "No scan recorded", 0.85, 0.85, 0.85)
   end
+  local guildPrice = day.guildPrice
+  if guildPrice and not point.fromGuild then
+    GameTooltip:AddDoubleLine("Guild unit price", GetMoneyString(guildPrice.price, true), 0.42, 0.82, 0.90, 1, 1, 1)
+    GameTooltip:AddDoubleLine("Shared by", guildPrice.character or "Unknown guildmate", 0.85, 0.85, 0.85, 1, 1, 1)
+    if guildPrice.scanTimestamp then
+      GameTooltip:AddDoubleLine("Guild scan time", date("%x %I:%M:%S %p", guildPrice.scanTimestamp), 0.85, 0.85, 0.85, 1, 1, 1)
+    end
+    if guildPrice.receivedAt then
+      GameTooltip:AddDoubleLine("Guild price imported", date("%x %I:%M:%S %p", guildPrice.receivedAt), 0.85, 0.85, 0.85, 1, 1, 1)
+    end
+  end
   if point.high then
     GameTooltip:AddLine((scan and "High so far: " or "Daily high: ") .. GetMoneyString(point.high, true), 0.98, 0.72, 0.35)
   end
@@ -536,22 +548,22 @@ function Companion.OpenPurchase(purchase, showChart)
     return
   end
 
-  local item = purchase.item
+  local item = purchase.item or (purchase.key and Companion.GetShareableItemName(purchase.key, true))
   local hasLink = item and (item:find("item:", 1, true) or item:find("battlepet:", 1, true))
   local query = hasLink and item or (purchase.itemID and tostring(purchase.itemID)) or item
   selectionGeneration = (selectionGeneration or 0) + 1
   local generation = selectionGeneration
 
   if showChart then
-    SetMode(false)
+    SetMode("charts")
     selectedKey, selectedName, selectedLink = nil, nil, nil
     input:SetText(query or "")
   end
-  if not query then
+  if not query and not purchase.key then
     return
   end
 
-  ResolveItem(query, function(key, name, link)
+  local function OpenItem(key, name, link)
     if generation ~= selectionGeneration or not key then
       return
     end
@@ -559,11 +571,16 @@ function Companion.OpenPurchase(purchase, showChart)
     name = name or (item and item:match("%[(.-)%]")) or (not hasLink and item or nil)
     if showChart then
       SetItem(key, name, link)
-    elseif purchases:IsVisible() then
+    elseif purchases:IsVisible() or sellingHistory:IsVisible() then
       key = tostring(key)
       SearchInShopping(key, CanonicalItemName(key, name))
     end
-  end)
+  end
+  if purchase.key then
+    OpenItem(purchase.key, item)
+  else
+    ResolveItem(query, OpenItem)
+  end
 end
 
 local function ShowHeaderTooltip(owner)
@@ -611,19 +628,17 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   toolbarEdge:SetColorTexture(0.72, 0.55, 0.32, 0.32)
 
   local guildNotice
-  local function SetGuildStatus(message)
+  local function SetGuildStatus(message, report)
     guildStatus = message
     guildNotice:SetText(message)
+    if report then Companion.UpdateGuildImportReport(message, report) end
     QueueRefresh()
   end
-  local request = Button(frame, "Fetch guild scans", 122, function()
-    input:ClearFocus()
-    SetGuildStatus(Companion.RequestShared(SetGuildStatus))
-  end)
-  request:SetPoint("TOPRIGHT", 0, -4)
-  local buys = Button(frame, "Purchase History", 120, function() SetMode(true) end)
-  buys:SetPoint("RIGHT", request, "LEFT", -5, 0)
-  local prices = Button(frame, "Charts", 84, function() SetMode(false) end)
+  local sales = Button(frame, "Sale History", 122, function() SetMode("sales") end)
+  sales:SetPoint("TOPRIGHT", 0, -4)
+  local buys = Button(frame, "Purchase History", 120, function() SetMode("purchases") end)
+  buys:SetPoint("RIGHT", sales, "LEFT", -5, 0)
+  local prices = Button(frame, "Charts", 84, function() SetMode("charts") end)
   prices:SetPoint("RIGHT", buys, "LEFT", -5, 0)
 
   purchases = CreateFrame("Frame", nil, frame)
@@ -634,12 +649,18 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   purchaseHeading:SetText("Item Purchase History")
   Companion.SetupPurchases(purchases)
 
+  sellingHistory = CreateFrame("Frame", nil, frame)
+  sellingHistory:SetAllPoints(purchases)
+  local sellingHeading = Label(sellingHistory, "GameFontNormalLarge", "LEFT", frame, "TOPLEFT", 12, -4 - sales:GetHeight() / 2)
+  sellingHeading:SetText("Sale History")
+  Companion.SetupSellingHistory(sellingHistory)
+
   priceControls = CreateFrame("Frame", nil, frame)
   priceControls:SetAllPoints()
   purchaseButton = Button(priceControls, "Purchase", 122, function()
     SearchInShopping(selectedKey, selectedName)
   end)
-  purchaseButton:SetPoint("TOPRIGHT", request, "BOTTOMRIGHT", 0, -10)
+  purchaseButton:SetPoint("TOPRIGHT", sales, "BOTTOMRIGHT", 0, -10)
   purchaseButton:SetEnabled(false)
   priceControls:HookScript("OnHide", Companion.CancelLiveItemSearch)
   input = CreateFrame("EditBox", nil, priceControls, "InputBoxTemplate")
@@ -716,7 +737,15 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   end)
   liveSearch:SetPoint("LEFT", input, "RIGHT", 8, 0)
 
-  local last
+  local request = Button(priceControls, "Fetch guild scans", 122, function()
+    input:ClearFocus()
+    local message, report = Companion.RequestShared(SetGuildStatus)
+    SetGuildStatus(message, report)
+    Companion.ShowGuildImportReport(frame, message, report)
+  end)
+  request:SetPoint("RIGHT", priceControls, "BOTTOMRIGHT", -1, -24)
+
+  local last = request
   local ranges = {}
   for _, days in ipairs({30, 14, 7, 1}) do
     local range = Button(priceControls, days .. "D", 42, function()
@@ -724,11 +753,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
       for count, button in pairs(ranges) do button:SetEnabled(count ~= days) end
       QueueRefresh()
     end)
-    if last then
-      range:SetPoint("RIGHT", last, "LEFT", -4, 0)
-    else
-      range:SetPoint("RIGHT", priceControls, "BOTTOMRIGHT", -1, -24)
-    end
+    range:SetPoint("RIGHT", last, "LEFT", -4, 0)
     range:SetEnabled(days ~= window)
     ranges[days], last = range, range
   end
@@ -824,7 +849,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     column:SetScript("OnHide", ClearChartHover)
     bars[index] = column
   end
-  SetMode(false)
+  SetMode("charts")
 end
 
 Auctionator.Tabs.Register({
@@ -863,7 +888,7 @@ function Companion.OpenShoppingItemChart(itemKey, itemLink, itemName)
         AuctionatorItemHistoryFrame:Hide()
       end
       SetItem(keys[1], itemName, itemLink)
-      SetMode(false)
+      SetMode("charts")
       tab:Click()
     end)
   end)

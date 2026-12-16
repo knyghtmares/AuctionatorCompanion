@@ -11,6 +11,18 @@ local function Market()
   return GetNormalizedRealmName() .. ":" .. (UnitFactionGroup("player") or "")
 end
 
+local function SenderKey(name)
+  return (name:lower():gsub("[%s%-]", ""))
+end
+
+local function IsOwnSender(sender)
+  local name, realm = UnitFullName("player")
+  if not sender or not name then return false end
+  if not realm or realm == "" then realm = GetNormalizedRealmName() end
+  local key = SenderKey(sender)
+  return key == SenderKey(name) or key == SenderKey(name .. realm)
+end
+
 local function ConnectedMarket()
   local realm = Auctionator.State and Auctionator.State.CurrentRealm
   if type(realm) ~= "string" or realm == "" then
@@ -107,7 +119,7 @@ function Companion.RequestShared(onProgress)
     return "Guild messaging is unavailable."
   end
   if pending then
-    return "A guild import is already running."
+    return "A guild import is already running.", pending.report
   end
   local now = GetTime()
   if lastRequest and now - lastRequest < IDLE_TIMEOUT then
@@ -120,6 +132,7 @@ function Companion.RequestShared(onProgress)
   local import = {
     nonce = nonce, active = {}, senders = {}, days = days, seen = {}, itemCount = 0, priceCount = 0,
     started = now, lastActivity = now, lastUpdate = now, progress = onProgress,
+    report = {received = 0, saved = {}, responders = {}},
   }
   pending = import
   if not Send(table.concat({"Q", Market(), nonce, ConnectedMarket()}, "|")) then
@@ -134,29 +147,37 @@ function Companion.RequestShared(onProgress)
       local active = next(import.active)
       pending = nil
       ticker:Cancel()
-      if import.priceCount > 0 then
-        local partial = active ~= nil or import.failed
-        for _, sender in pairs(import.senders) do
-          if sender.expected and sender.count ~= sender.expected then partial = true end
-        end
-        local state = partial and "Import incomplete. Saved " or "Guild import saved "
-        import.progress(state .. CountLabel(import) .. ".")
-      else
-        if import.failed then
-          import.progress("A guildmate replied, but WoW could not complete the transfer.")
-        elseif import.hadSender then
-          import.progress("Guildmates replied, but no compatible price records arrived.")
-        elseif import.otherMarket then
-          import.progress("Guildmates replied from a different Auction House market.")
-        elseif import.busy then
-          import.progress("Guildmates are busy sending another import. Try again shortly.")
-        else
-          import.progress("No guildmates replied. Check that they are online with Companion installed.")
-        end
+      local report = import.report
+      report.finished = true
+      local partial = active ~= nil or import.failed
+      for _, sender in pairs(import.senders) do
+        if sender.expected and sender.count ~= sender.expected then partial = true end
       end
+      local message
+      if report.received > 0 then
+        local saved = #report.saved
+        if partial then
+          message = ("Import incomplete. Saved %d price updates."):format(saved)
+        elseif saved == 0 then
+          message = "Guild prices received. Existing prices were kept."
+        else
+          message = ("Guild import complete. Saved %d price updates."):format(saved)
+        end
+      elseif import.failed then
+        message = "A guildmate replied, but WoW could not complete the transfer."
+      elseif import.hadSender then
+        message = "Guildmates replied, but no compatible price records arrived."
+      elseif import.otherMarket then
+        message = "Guildmates replied from a different Auction House market."
+      elseif import.busy then
+        message = "Guildmates are busy sending another import. Try again shortly."
+      else
+        message = "No guildmates replied. They must be online and running Companion."
+      end
+      import.progress(message, report)
     end
   end)
-  return "Waiting for guild scan history across all items."
+  return "Waiting for guild scan history across all items.", import.report
 end
 
 local function ExportRecords()
@@ -289,16 +310,21 @@ local function ReadPrices(import, data, sender)
             timestamp = nil
           end
           if import.days[dateKey] and Companion.IsPrice(price) then
+            local report = import.report
+            report.received = report.received + 1
             local bucket = store.days[dateKey] or {}
             store.days[dateKey] = bucket
             local old = bucket[key]
             local isLow = source == "L"
             local samePrice = old and old.price == price and old.isLow == isLow
             local newer = samePrice and timestamp and (not old.scanTimestamp or timestamp > old.scanTimestamp)
-            if not old or (old.isLow and not isLow) or (old.isLow == isLow and price < old.price) or newer then
+            if not old or IsOwnSender(old.sender) or (old.isLow and not isLow) or (old.isLow == isLow and price < old.price) or newer then
               bucket[key] = {
                 price = price, isLow = isLow, name = name ~= "" and name or (old and old.name),
                 sender = sender, scanTimestamp = timestamp, receivedAt = receivedAt,
+              }
+              report.saved[#report.saved + 1] = {
+                key = key, day = dateKey, price = price, sender = sender, name = bucket[key].name,
               }
             else
               if name ~= "" and not old.name then old.name = name end
@@ -335,10 +361,7 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   if prefix ~= PREFIX or channel ~= "GUILD" or #message > MESSAGE_LIMIT then
     return
   end
-  local name, realm = UnitFullName("player")
-  if not sender or sender == name or sender == name .. "-" .. (realm or GetNormalizedRealmName()) then
-    return
-  end
+  if not sender or IsOwnSender(sender) then return end
   local kind, market, nonce, data = message:match("^([QBDEX])|([^|]+)|(%x+)|?(.*)$")
   if not nonce or #nonce ~= 12 then
     return
@@ -355,6 +378,7 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   if market ~= Market() or not import or nonce ~= import.nonce then
     return
   end
+  import.report.responders[sender] = true
   if kind == "X" then
     if data == "market" then import.otherMarket = true end
     if data == "busy" then import.busy = true end
@@ -369,7 +393,7 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
   local stream = import.senders[sender] or { count = 0, seen = {} }
   import.senders[sender] = stream
   if kind == "B" or kind == "D" then
-    if not import.hadSender then import.progress("Guildmate connected. Receiving saved prices...") end
+    if not import.hadSender then import.progress("Guildmate connected. Receiving saved prices...", import.report) end
     import.hadSender = true
     if not stream.expected then import.active[sender] = true end
   elseif kind == "E" then
@@ -387,7 +411,7 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
     ReadPrices(import, payload, sender)
     if now - import.lastUpdate >= 2 then
       import.lastUpdate = now
-      import.progress("Importing guild scans: " .. CountLabel(import) .. ".")
+      import.progress("Importing guild scans: " .. CountLabel(import) .. ".", import.report)
     end
   end
 end)

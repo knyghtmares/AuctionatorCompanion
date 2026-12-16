@@ -111,6 +111,18 @@ function Companion.GetHourlySeries(key)
   end
 
   for _, day in ipairs(Companion.GetDays(now, 3)) do
+    local shared, isLow, sender, scanTime, receivedAt
+    if Companion.GetSharedPrice then
+      shared, isLow, sender, scanTime, receivedAt = Companion.GetSharedPrice(day.key, key)
+    end
+    local guildHour = shared and scanTime and scanTime <= now
+      and hours[math.floor((scanTime - firstHour) / hourSeconds) + 1]
+    if guildHour then
+      guildHour.guildPrice = {
+        price = shared, character = sender, scanTimestamp = scanTime, receivedAt = receivedAt,
+        source = isLow and "Guild daily low" or "Guild scan",
+      }
+    end
     for _, scan in ipairs(Companion.GetScanTimeline(key, day)) do
       local hour = hours[math.floor((scan.timestamp - firstHour) / hourSeconds) + 1]
       if hour then
@@ -125,6 +137,14 @@ function Companion.GetHourlySeries(key)
           minuteFraction = (scan.timestamp - hour.timestamp) / hourSeconds,
         }
       end
+    end
+  end
+  for _, hour in ipairs(hours) do
+    local shared = hour.guildPrice
+    if shared and not hour.price then
+      hour.price, hour.source = shared.price, shared.source
+      hour.character, hour.scanTimestamp, hour.receivedAt = shared.character, shared.scanTimestamp, shared.receivedAt
+      hour.fromGuild = true
     end
   end
   return hours

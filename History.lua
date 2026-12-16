@@ -59,7 +59,7 @@ local function ImportModifiedHistory()
   end
 end
 
-local function SetupPanel(panel)
+function Companion.SetupHistoryPanel(panel, getHistory, emptyMessage)
   local page = 1
   local purchasesPerPage = MAX_ROWS_PER_COLUMN * 2
   local rows = {}
@@ -75,7 +75,7 @@ local function SetupPanel(panel)
 
   local empty = list:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   empty:SetPoint("TOPLEFT", LIST_INSET, -LIST_INSET)
-  empty:SetText("No purchases recorded yet.")
+  empty:SetText(emptyMessage)
 
   local left = CreateFrame("Frame", nil, list)
   left:SetPoint("TOPLEFT", list, "TOPLEFT", LIST_INSET, -LIST_INSET)
@@ -134,7 +134,7 @@ local function SetupPanel(panel)
   pageLabel:SetPoint("BOTTOM", 0, 1)
 
   local function Refresh()
-    local history = GetHistory()
+    local history = getHistory()
     local height = math.max(0, panel:GetHeight() - FOOTER_HEIGHT - LIST_INSET * 2)
     local rowsPerColumn = math.max(1, math.min(MAX_ROWS_PER_COLUMN, math.floor(height / MIN_ROW_HEIGHT)))
     local rowHeight = math.max(1, math.min(44, height / rowsPerColumn))
@@ -168,12 +168,19 @@ local function SetupPanel(panel)
         local item = purchase.item or ""
         local itemID = purchase.itemID or tonumber(item:match("|Hitem:(%d+)"))
         local petID = item:match("|Hbattlepet:(%d+)")
-        local key = petID and ("p:" .. petID) or (itemID and tostring(itemID))
+        local key = purchase.key or (petID and ("p:" .. petID)) or (itemID and tostring(itemID))
+        if not key and purchase.status == "Sold" then
+          itemID = C_Item.GetItemInfoInstant(item)
+          key = itemID and tostring(itemID)
+        end
         local icon, color = Companion.GetItemAppearance(key or "")
         row.itemID = itemID
         row.icon:SetTexture(icon)
         if item == "" and itemID then
           item = C_Item.GetItemInfo(itemID) or ("Item #%d"):format(itemID)
+        end
+        if item == "" and key then
+          item = Companion.GetShareableItemName(key, true) or key
         end
         item = item:gsub("|H[^|]+|h%[(.-)%]|h", "%1")
         row.item:SetText((item:gsub("^%[(.*)%]$", "%1")))
@@ -182,9 +189,19 @@ local function SetupPanel(panel)
         else
           row.item:SetTextColor(1, 1, 1)
         end
-        row.details:SetText(("×%d  %s  ·  %s"):format(
-          purchase.quantity, GetMoneyString(purchase.total, true), date("%x %H:%M", purchase.timestamp)
-        ))
+        local timestamp = date("%x %H:%M", purchase.timestamp)
+        if purchase.status then
+          local parts = {purchase.status}
+          if purchase.quantity then parts[#parts + 1] = "×" .. purchase.quantity end
+          if purchase.total then parts[#parts + 1] = GetMoneyString(purchase.total, true) end
+          if purchase.unitPrice then parts[#parts + 1] = GetMoneyString(purchase.unitPrice, true) .. " / unit" end
+          parts[#parts + 1] = timestamp
+          row.details:SetText(table.concat(parts, "  ·  "))
+        else
+          row.details:SetText(("×%d  %s  ·  %s"):format(
+            purchase.quantity, GetMoneyString(purchase.total, true), timestamp
+          ))
+        end
       end
     end
   end
@@ -216,7 +233,7 @@ local function SetupPanel(panel)
       end
     end
   end)
-  refreshPanel = function()
+  return function()
     if panel:IsVisible() then Refresh() end
   end
 end
@@ -237,21 +254,9 @@ local function AttachShoppingChartButton(frame)
   end
 
   local button = CreateFrame("Button", nil, header)
-  local function UpdateClickArea()
-    local name = header.Text
-    local width = name and math.min(name:GetStringWidth(), name:GetWidth()) or 0
-    button:ClearAllPoints()
-    if width > 0 then
-      button:SetPoint("TOPLEFT", header.Icon, "TOPLEFT")
-      button:SetPoint("BOTTOMRIGHT", name, "BOTTOMLEFT", width, 0)
-    else
-      button:SetAllPoints(header.Icon)
-    end
-  end
-  UpdateClickArea()
-  if header.SetItem then
-    hooksecurefunc(header, "SetItem", UpdateClickArea)
-  end
+  button:SetPoint("TOPLEFT", header, "TOPLEFT")
+  -- The results table starts 10 pixels above the bottom of Auctionator's header.
+  button:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 0, 12)
   button:RegisterForClicks("LeftButtonUp")
   if button.SetPassThroughButtons then
     button:SetPassThroughButtons("RightButton", "MiddleButton")
@@ -291,7 +296,10 @@ local function AttachShopping()
   results:SetPoint("BOTTOMRIGHT", shopping, "BOTTOMRIGHT", -12, 0)
 end
 
-Companion.SetupPurchases = SetupPanel
+function Companion.SetupPurchases(panel)
+  refreshPanel = Companion.SetupHistoryPanel(panel, GetHistory, "No purchases recorded yet.")
+end
+
 local function InstallModernHooks(frame)
   frame:RegisterEvent("AUCTION_HOUSE_PURCHASE_COMPLETED")
   frame:RegisterEvent("COMMODITY_PRICE_UPDATED")

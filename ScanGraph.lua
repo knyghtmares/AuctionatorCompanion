@@ -116,6 +116,9 @@ function Companion.GetSeries(key, count, omitShared)
     local shared, sharedIsLow, sender, scanTimestamp, receivedAt
     if not omitShared and Companion.GetSharedPrice then
       shared, sharedIsLow, sender, scanTimestamp, receivedAt = Companion.GetSharedPrice(day.key, key)
+      if shared then
+        day.guildPrice = {price = shared, character = sender, scanTimestamp = scanTimestamp, receivedAt = receivedAt}
+      end
     end
     if own then
       local scanLow, scanHigh, ownTime = Companion.GetRecordedScanRange(day.key, key)
