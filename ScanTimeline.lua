@@ -88,8 +88,9 @@ function Companion.GetScanTimeline(key, day)
 
   local low, high
   for _, scan in ipairs(scans) do
-    low = math.min(low or scan.price, scan.low or scan.price)
-    high = math.max(high or scan.price, scan.high or scan.price)
+    scan.scanLow, scan.scanHigh = scan.low or scan.price, scan.high or scan.price
+    low = math.min(low or scan.price, scan.scanLow)
+    high = math.max(high or scan.price, scan.scanHigh)
     scan.low, scan.high = low, high
   end
   return scans
@@ -126,9 +127,10 @@ function Companion.GetHourlySeries(key)
     for _, scan in ipairs(Companion.GetScanTimeline(key, day)) do
       local hour = hours[math.floor((scan.timestamp - firstHour) / hourSeconds) + 1]
       if hour then
-        hour.low = math.min(hour.low or scan.price, scan.price)
-        hour.high = math.max(hour.high or scan.price, scan.price)
-        hour.price, hour.supply, hour.source = scan.price, scan.supply, scan.source
+        hour.low = math.min(hour.low or scan.price, scan.scanLow)
+        hour.high = math.max(hour.high or scan.price, scan.scanHigh)
+        hour.price, hour.source = scan.price, scan.source
+        if scan.supply ~= nil then hour.supply = math.max(hour.supply or 0, scan.supply) end
         hour.character, hour.scanTimestamp = scan.character, scan.timestamp
         local scans = hour.scans
         scans[#scans + 1] = {

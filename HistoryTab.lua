@@ -47,7 +47,7 @@ local function Refresh()
   local hourly = window == 1
   local series = hourly and Companion.GetHourlySeries(selectedKey) or Companion.GetSeries(selectedKey, window)
   local count = #series
-  local maximum, ceiling, spacing, high, low = renderPriceOverlay(series, width, height)
+  local maximum, ceiling, spacing, high, low, bottom, plotHeight = renderPriceOverlay(series, width, height)
   UpdateHeader()
   local latest, change, supply, average, latestDay = Companion.GetPriceSummary(series)
   local attribution
@@ -89,13 +89,9 @@ local function Refresh()
     column:SetShown(day ~= nil)
     if day then
       column.day, column.priceCeiling = day, ceiling
+      column.priceBottom, column.priceHeight = bottom, plotHeight
       column:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", (index - 1) * spacing, 0)
       column:SetSize(spacing, height)
-      if day.price then
-        column.bar:SetSize(math.max(1, spacing - 4), math.max(1, (height - 33) * day.price / ceiling))
-      end
-      Companion.PaintBar(column, day.price and day.source)
-      Companion.RenderHourlyScans(column, day.scans, spacing, height, ceiling)
       local label = hourly and date("%I %p", day.timestamp):gsub("^0", "") or date("%m/%d", day.timestamp)
       column.label:SetText(label)
       local halfWidth = column.label:GetStringWidth() / 2
@@ -364,21 +360,21 @@ local function UpdateChartHover(column)
 
   local point = scan or day
   local x
-  if day.hourly and scan then
-    x = Companion.GetHourlyScanX(width, scan.minuteFraction)
+  if day.hourly and point.timestamp and (scan or day.scanTimestamp) then
+    x = Companion.GetHourlyScanX(width, ((point.scanTimestamp or point.timestamp) - day.timestamp) / 3600)
   else
-    x = width * (scan and (scanIndex - 0.5) / scanCount or 0.5)
+    x = width / 2
   end
   hoverBand:ClearAllPoints()
   hoverBand:SetPoint("BOTTOMLEFT", column, "BOTTOMLEFT", 0, 22)
   hoverBand:SetPoint("TOPRIGHT", column, "TOPRIGHT", 0, -11)
   hoverBand:Show()
-  hoverLine:SetPoint("BOTTOM", column, "BOTTOMLEFT", x, 22)
-  hoverLine:SetHeight(math.max(1, graph:GetHeight() - 33))
+  hoverLine:SetPoint("BOTTOM", column, "BOTTOMLEFT", x, column.priceBottom)
+  hoverLine:SetHeight(column.priceHeight)
   hoverLine:Show()
   hoverDot:SetShown(point.price ~= nil)
   if point.price then
-    local y = 22 + math.max(1, graph:GetHeight() - 33) * math.min(1, point.price / column.priceCeiling)
+    local y = column.priceBottom + column.priceHeight * math.min(1, point.price / column.priceCeiling)
     hoverDot:SetPoint("CENTER", column, "BOTTOMLEFT", x, y)
     hoverHalo:ClearAllPoints()
     hoverHalo:SetPoint("CENTER", hoverDot, "CENTER")
@@ -428,18 +424,15 @@ local function UpdateChartHover(column)
       GameTooltip:AddDoubleLine("Guild price imported", date("%x %I:%M:%S %p", guildPrice.receivedAt), 0.85, 0.85, 0.85, 1, 1, 1)
     end
   end
-  if point.high then
-    GameTooltip:AddLine((scan and "High so far: " or "Daily high: ") .. GetMoneyString(point.high, true), 0.98, 0.72, 0.35)
+  local period = day.hourly and "Hourly " or "Daily "
+  if day.high then
+    GameTooltip:AddDoubleLine(period .. "high", GetMoneyString(day.high, true), 0.98, 0.72, 0.35, 1, 1, 1)
   end
-  if point.low then
-    GameTooltip:AddLine((scan and "Low so far: " or "Daily low: ") .. GetMoneyString(point.low, true), 0.42, 0.82, 0.90)
-  end
-  if scan and day.high and day.low and (day.high ~= scan.high or day.low ~= scan.low) then
-    GameTooltip:AddDoubleLine(day.hourly and "Hourly range" or "Daily range", GetMoneyString(day.low, true) .. " - " .. GetMoneyString(day.high, true),
-      0.85, 0.85, 0.85, 1, 1, 1)
+  if day.low then
+    GameTooltip:AddDoubleLine(period .. "low", GetMoneyString(day.low, true), 0.42, 0.82, 0.90, 1, 1, 1)
   end
   if point.supply ~= nil then
-    local label = scan and " units listed" or " units (daily peak)"
+    local label = not scan and not day.hourly and " units (daily peak)" or " units listed"
     GameTooltip:AddLine("Supply: " .. FormatLargeNumber(point.supply) .. label, 0.85, 0.85, 0.85)
   end
   if scan and scanCount > 1 then
@@ -846,18 +839,6 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   for index = 1, 30 do
     local column = CreateFrame("Frame", nil, graph)
     column:EnableMouse(true)
-    column.bar = column:CreateTexture(nil, "ARTWORK")
-    column.bar:SetPoint("BOTTOM", 0, 22)
-    column.barEdge = column:CreateTexture(nil, "ARTWORK", nil, 1)
-    column.barEdge:SetPoint("TOPRIGHT", column.bar)
-    column.barEdge:SetPoint("BOTTOMRIGHT", column.bar)
-    column.barEdge:SetWidth(2)
-    column.barEdge:SetColorTexture(0, 0, 0, 0.26)
-    column.barLight = column:CreateTexture(nil, "ARTWORK", nil, 2)
-    column.barLight:SetPoint("TOPLEFT", column.bar)
-    column.barLight:SetPoint("TOPRIGHT", column.bar)
-    column.barLight:SetHeight(1)
-    column.barLight:SetColorTexture(1, 0.95, 0.78, 0.42)
     column.label = column:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     column:SetScript("OnEnter", function(self)
       if not selectedKey then

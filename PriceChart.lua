@@ -3,8 +3,7 @@ local TICK_COUNT = 4
 local BASELINE = 22
 local MIN_AXIS_WIDTH = 36
 local AXIS_LABEL_GAP = 6
-local HIGH = {0.98, 0.72, 0.35}
-local LOW = {0.42, 0.82, 0.90}
+local PRICE_COLOR = {0.38, 0.83, 0.92}
 
 local function TickStep(maximum)
   local target = math.max(1, maximum / TICK_COUNT)
@@ -26,26 +25,6 @@ local function AxisPrice(value)
   end
   local amount = ("%.2f"):format(value / divisor):gsub("0+$", ""):gsub("%.$", "")
   return amount .. suffix .. (" |TInterface\\MoneyFrame\\UI-%sIcon:12:12:0:0|t"):format(coin)
-end
-
-local function MakeRangeLayer(graph, color)
-  local layer = CreateFrame("Frame", nil, graph)
-  layer:SetAllPoints()
-  layer:SetFrameLevel(graph:GetFrameLevel() + 3)
-  local segments, dots = {}, {}
-  for index = 1, 30 do
-    if index < 30 then
-      local segment = layer:CreateLine(nil, "ARTWORK")
-      segment:SetThickness(1.8)
-      segment:SetColorTexture(unpack(color))
-      segments[index] = segment
-    end
-    local dot = layer:CreateTexture(nil, "OVERLAY")
-    dot:SetColorTexture(unpack(color))
-    dot:SetSize(4, 4)
-    dots[index] = dot
-  end
-  return segments, dots
 end
 
 function Companion.GetPriceSummary(series)
@@ -70,56 +49,6 @@ end
 function Companion.GetHourlyScanX(width, minuteFraction)
   local inset = math.min(width / 2, 2)
   return inset + (width - inset * 2) * minuteFraction
-end
-
-function Companion.RenderHourlyScans(column, scans, width, height, ceiling)
-  local layer = column.hourlyLayer
-  if not scans or #scans == 0 then
-    if layer then layer:Hide() end
-    return
-  end
-
-  if not layer then
-    layer = CreateFrame("Frame", nil, column)
-    layer:SetAllPoints()
-    layer:SetFrameLevel(column:GetFrameLevel() + 2)
-    layer.markers, layer.segments = {}, {}
-    column.hourlyLayer = layer
-  end
-  layer:Show()
-  local previousX, previousY
-  for index, scan in ipairs(scans) do
-    local x = Companion.GetHourlyScanX(width, scan.minuteFraction)
-    local y = BASELINE + math.max(1, height - 33) * scan.price / ceiling
-    local marker = layer.markers[index]
-    if not marker then
-      marker = layer:CreateTexture(nil, "OVERLAY")
-      marker:SetColorTexture(0.92, 0.96, 1, 1)
-      marker:SetSize(4, 4)
-      layer.markers[index] = marker
-    end
-    marker:SetPoint("CENTER", column, "BOTTOMLEFT", x, y)
-    marker:Show()
-    if previousX and (x ~= previousX or y ~= previousY) then
-      local segment = layer.segments[index - 1]
-      if not segment then
-        segment = layer:CreateLine(nil, "ARTWORK")
-        segment:SetColorTexture(0.88, 0.93, 1, 0.85)
-        segment:SetThickness(1.5)
-        layer.segments[index - 1] = segment
-      end
-      segment:SetStartPoint("BOTTOMLEFT", column, previousX, previousY)
-      segment:SetEndPoint("BOTTOMLEFT", column, x, y)
-      segment:Show()
-    elseif index > 1 and layer.segments[index - 1] then
-      layer.segments[index - 1]:Hide()
-    end
-    previousX, previousY = x, y
-  end
-  for index = #scans + 1, #layer.markers do layer.markers[index]:Hide() end
-  for index, segment in pairs(layer.segments) do
-    if index >= #scans then segment:Hide() end
-  end
 end
 
 function Companion.CreatePriceOverlay(graph)
@@ -157,35 +86,111 @@ function Companion.CreatePriceOverlay(graph)
     local label = graph:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     labels[index] = label
   end
-  local highLines, highDots = MakeRangeLayer(graph, HIGH)
-  local lowLines, lowDots = MakeRangeLayer(graph, LOW)
+  local supplyLabel = graph:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  supplyLabel:SetText("Listed supply")
+  supplyLabel:SetTextColor(0.56, 0.72, 0.7)
+  local divider = graph:CreateTexture(nil, "BORDER")
+  divider:SetColorTexture(0.55, 0.65, 0.7, 0.34)
+  divider:SetHeight(1)
 
-  local function RenderRange(series, key, lines, dots, spacing, plotHeight, ceiling)
-    local priorX, priorY
-    for index, dot in ipairs(dots) do
-      local day = series[index]
-      local price = day and day[key]
-      dot:SetShown(price ~= nil)
-      if index > 1 then lines[index - 1]:Hide() end
-      if price then
-        local x = (index - 0.5) * spacing
-        local y = BASELINE + plotHeight * price / ceiling
-        dot:SetPoint("CENTER", graph, "BOTTOMLEFT", x, y)
-        if priorX then
-          local segment = lines[index - 1]
-          segment:SetStartPoint("BOTTOMLEFT", graph, priorX, priorY)
-          segment:SetEndPoint("BOTTOMLEFT", graph, x, y)
-          segment:Show()
-        end
-        priorX, priorY = x, y
-      end
+  local layer = CreateFrame("Frame", nil, graph)
+  layer:SetAllPoints()
+  layer:SetFrameLevel(graph:GetFrameLevel() + 3)
+  local supplyBars, ranges, dots, segments = {}, {}, {}, {}
+
+  local function Texture(pool, index, sublevel, r, g, b, a)
+    local texture = pool[index]
+    if not texture then
+      texture = layer:CreateTexture(nil, "ARTWORK", nil, sublevel)
+      texture:SetColorTexture(r, g, b, a)
+      pool[index] = texture
     end
+    return texture
   end
 
+  local function RenderSeries(series, spacing, bottom, plotHeight, ceiling, maxSupply)
+    local dotsUsed, linesUsed = 0, 0
+    local lastX, lastY
+    local function Plot(x, price)
+      local y = bottom + plotHeight * price / ceiling
+      dotsUsed = dotsUsed + 1
+      local dot = Texture(dots, dotsUsed, 3, PRICE_COLOR[1], PRICE_COLOR[2], PRICE_COLOR[3], 1)
+      dot:SetSize(4, 4)
+      dot:SetPoint("CENTER", graph, "BOTTOMLEFT", x, y)
+      dot:Show()
+      if lastX and (lastX ~= x or lastY ~= y) then
+        linesUsed = linesUsed + 1
+        local line = segments[linesUsed]
+        if not line then
+          line = layer:CreateLine(nil, "ARTWORK", nil, 2)
+          line:SetThickness(1.7)
+          line:SetColorTexture(unpack(PRICE_COLOR))
+          segments[linesUsed] = line
+        end
+        line:SetStartPoint("BOTTOMLEFT", graph, lastX, lastY)
+        line:SetEndPoint("BOTTOMLEFT", graph, x, y)
+        line:Show()
+      end
+      lastX, lastY = x, y
+    end
+
+    for index = 1, 30 do
+      local day = series[index]
+      local x = (index - 0.5) * spacing
+      local supply = day and day.supply
+      local bar = Texture(supplyBars, index, 0, 0.28, 0.65, 0.57, 0.8)
+      bar:SetShown(supply ~= nil and supply > 0 and maxSupply > 0)
+      if bar:IsShown() then
+        bar:SetPoint("BOTTOM", graph, "BOTTOMLEFT", x, BASELINE)
+        bar:SetSize(math.max(1, math.min(26, spacing * 0.5)), math.max(1, (bottom - BASELINE - 10) * supply / maxSupply))
+      end
+
+      local range = ranges[index]
+      if not range then
+        range = {}
+        for part = 1, 3 do
+          local mark = layer:CreateTexture(nil, "ARTWORK", nil, 1)
+          mark:SetColorTexture(0.94, 0.75, 0.47, 0.66)
+          range[part] = mark
+        end
+        ranges[index] = range
+      end
+      local hasRange = day and day.low and day.high
+      for _, mark in ipairs(range) do mark:SetShown(hasRange ~= nil) end
+      if hasRange then
+        local lo = bottom + plotHeight * day.low / ceiling
+        local hi = bottom + plotHeight * day.high / ceiling
+        range[1]:SetPoint("BOTTOM", graph, "BOTTOMLEFT", x, lo)
+        range[1]:SetSize(1, math.max(1, hi - lo))
+        for part = 2, 3 do
+          range[part]:SetPoint("CENTER", graph, "BOTTOMLEFT", x, part == 2 and lo or hi)
+          range[part]:SetSize(math.max(1, math.min(10, spacing * 0.45)), 1)
+        end
+        range[3]:SetShown(hi > lo)
+      end
+
+      if day and day.scans and #day.scans > 0 then
+        for _, scan in ipairs(day.scans) do
+          Plot((index - 1) * spacing + Companion.GetHourlyScanX(spacing, scan.minuteFraction), scan.price)
+        end
+      elseif day and day.price then
+        local offset = spacing / 2
+        if day.hourly and day.scanTimestamp then
+          offset = Companion.GetHourlyScanX(spacing, (day.scanTimestamp - day.timestamp) / 3600)
+        end
+        Plot((index - 1) * spacing + offset, day.price)
+      else
+        lastX, lastY = nil, nil
+      end
+    end
+    for index = dotsUsed + 1, #dots do dots[index]:Hide() end
+    for index = linesUsed + 1, #segments do segments[index]:Hide() end
+  end
   return function(series, width, height)
-    local maximum, high, low = 0
+    local maximum, maxSupply, high, low = 0, 0
     for _, day in ipairs(series) do
       maximum = math.max(maximum, day.price or 0, day.high or 0)
+      maxSupply = math.max(maxSupply, day.supply or 0)
       if day.high then high = math.max(high or day.high, day.high) end
       if day.low then low = math.min(low or day.low, day.low) end
     end
@@ -200,10 +205,19 @@ function Companion.CreatePriceOverlay(graph)
     end
     plot:SetPoint("BOTTOMRIGHT", -axisWidth, 0)
     local plotWidth = math.max(1, width - axisWidth)
-    local plotHeight = math.max(1, height - 33)
+    local bottom = BASELINE
+    if maxSupply > 0 then
+      bottom = bottom + math.min(88, math.max(34, height * 0.18))
+    end
+    local plotHeight = math.max(1, height - bottom - 11)
+    divider:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", 2, bottom)
+    divider:SetWidth(math.max(1, plotWidth - 4))
+    divider:SetShown(maxSupply > 0)
+    supplyLabel:SetPoint("TOPLEFT", graph, "BOTTOMLEFT", 7, bottom - 4)
+    supplyLabel:SetShown(maxSupply > 0)
     local spacing = plotWidth / #series
     for index, line in ipairs(grid) do
-      local y = BASELINE + plotHeight * index / TICK_COUNT
+      local y = bottom + plotHeight * index / TICK_COUNT
       line:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", 0, y)
       line:SetWidth(plotWidth)
       line:SetShown(maximum > 0)
@@ -211,8 +225,7 @@ function Companion.CreatePriceOverlay(graph)
       label:SetPoint("LEFT", graph, "BOTTOMLEFT", plotWidth + AXIS_LABEL_GAP, y)
       label:SetShown(maximum > 0)
     end
-    RenderRange(series, "high", highLines, highDots, spacing, plotHeight, ceiling)
-    RenderRange(series, "low", lowLines, lowDots, spacing, plotHeight, ceiling)
-    return maximum, ceiling, spacing, high, low
+    RenderSeries(series, spacing, bottom, plotHeight, ceiling, maxSupply)
+    return maximum, ceiling, spacing, high, low, bottom, plotHeight
   end
 end
