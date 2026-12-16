@@ -1,7 +1,7 @@
 ## Interface: 120107, 120105, 16001, 50504, 38000, 20506, 11508, 11509
 ## Title: Auctionator Companion
 ## Notes: Auction House history, price charts and purchase records
-## Version: 1.4.5
+## Version: 1.4.6
 ## IconTexture: Interface\AddOns\AuctionatorCompanion\Media\CompanionIcon
 ## Dependencies: Auctionator
 ## OptionalDeps: Auctionator_PriceTracker

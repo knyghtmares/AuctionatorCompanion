@@ -263,33 +263,6 @@ local function SetMode(purchaseMode)
   QueueRefresh()
 end
 
-function Companion.ShowPurchasePriceHistory(purchase)
-  if not purchase or not pane then
-    return
-  end
-  local item = purchase.item
-  local query = item and (item:find("item:", 1, true) or item:find("battlepet:", 1, true)) and item
-    or (purchase.itemID and tostring(purchase.itemID)) or item
-  SetMode(false)
-  selectionGeneration = (selectionGeneration or 0) + 1
-  local generation = selectionGeneration
-  selectedKey, selectedName, selectedLink = nil, nil, nil
-  input:SetText(query or "")
-  if not query then
-    return
-  end
-  ResolveItem(query, function(key, name, link)
-    if generation ~= selectionGeneration then
-      return
-    end
-    if key then
-      SetItem(key, name or (item and item:match("%[(.-)%]")) or item, link)
-    else
-      input:SetText(query)
-    end
-  end)
-end
-
 local function PlaceBeforeShopping()
   local history = _G["AuctionatorTabs_" .. tabName]
   local shopping = AuctionatorTabs_Shopping
@@ -532,15 +505,15 @@ end
 
 Auctionator.EventBus:Register(shoppingObserver, {shoppingEvents.SearchStart, shoppingEvents.SearchEnd})
 
-local function SearchInShopping()
-  if not selectedKey or not selectedName or selectedName == "Item " .. selectedKey then
+local function SearchInShopping(key, name)
+  if not key or not name or name == "Item " .. key then
     return
   end
   local tab, shopping = AuctionatorTabs_Shopping, AuctionatorShoppingFrame
   if not tab or not shopping or not shopping.SearchOptions or not shopping.DoSearch then
     return
   end
-  if selectedName:find("[\";^]") then
+  if name:find("[\";^]") then
     return
   end
   Companion.CancelLiveItemSearch()
@@ -548,13 +521,48 @@ local function SearchInShopping()
   tab:Click()
   shoppingRequest = nil
   shopping:StopSearch()
-  shopping.SearchOptions:SetSearchTerm(selectedName)
+  shopping.SearchOptions:SetSearchTerm(name)
   shopping.singleSearch = true
-  local request = {key = selectedKey, shopping = shopping, terms = {'"' .. selectedName .. '"'}}
+  local request = {key = key, shopping = shopping, terms = {'"' .. name .. '"'}}
   shoppingRequest = request
   shopping:DoSearch(request.terms)
   C_Timer.After(35, function()
     if shoppingRequest == request then shoppingRequest = nil end
+  end)
+end
+
+function Companion.OpenPurchase(purchase, showChart)
+  if not purchase or not pane then
+    return
+  end
+
+  local item = purchase.item
+  local hasLink = item and (item:find("item:", 1, true) or item:find("battlepet:", 1, true))
+  local query = hasLink and item or (purchase.itemID and tostring(purchase.itemID)) or item
+  selectionGeneration = (selectionGeneration or 0) + 1
+  local generation = selectionGeneration
+
+  if showChart then
+    SetMode(false)
+    selectedKey, selectedName, selectedLink = nil, nil, nil
+    input:SetText(query or "")
+  end
+  if not query then
+    return
+  end
+
+  ResolveItem(query, function(key, name, link)
+    if generation ~= selectionGeneration or not key then
+      return
+    end
+
+    name = name or (item and item:match("%[(.-)%]")) or (not hasLink and item or nil)
+    if showChart then
+      SetItem(key, name, link)
+    elseif purchases:IsVisible() then
+      key = tostring(key)
+      SearchInShopping(key, CanonicalItemName(key, name))
+    end
   end)
 end
 
@@ -628,7 +636,9 @@ function AuctionatorCompanionHistory_OnLoad(frame)
 
   priceControls = CreateFrame("Frame", nil, frame)
   priceControls:SetAllPoints()
-  purchaseButton = Button(priceControls, "Purchase", 122, SearchInShopping)
+  purchaseButton = Button(priceControls, "Purchase", 122, function()
+    SearchInShopping(selectedKey, selectedName)
+  end)
   purchaseButton:SetPoint("TOPRIGHT", request, "BOTTOMRIGHT", 0, -10)
   purchaseButton:SetEnabled(false)
   priceControls:HookScript("OnHide", Companion.CancelLiveItemSearch)
