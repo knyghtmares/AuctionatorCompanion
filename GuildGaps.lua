@@ -41,7 +41,7 @@ end
 
 local function ValidNameQuery(query)
   return type(query) == "string" and #query >= 2 and #query <= 120
-    and query:find("%S") and not query:find("[%c|]")
+    and query:find("[^%s*]") and not query:find("[%c|]")
 end
 
 local function Token()
@@ -61,7 +61,7 @@ local function Build(job)
   else
     nextKey = Companion.IterateShareableKeys()
   end
-  local query = job.nameQuery and job.nameQuery:lower()
+  local query = job.nameQuery and Companion.CreateFetchMatcher(job.nameQuery)
   local days = {}
   local requestedDays = Companion.GetDays(time(), job.range)
   for _, day in ipairs(requestedDays) do
@@ -75,8 +75,7 @@ local function Build(job)
         job.index = days
         return
       end
-      local name = query and guild.validKey(key) and Companion.GetShareableItemName(key)
-      if guild.validKey(key) and (not query or (name and name:lower():find(query, 1, true))) then
+      if guild.validKey(key) and (not query or query(key, Companion.GetShareableItemName)) then
         if job.timed then
           if job.target or query then
             local ok, series = pcall(Companion.GetSeries, key, job.range, true)
@@ -427,7 +426,10 @@ end
 local function DiscoveryRequest(job)
   local request = "Q|" .. job.nonce .. "|" .. guild.market() .. "|" .. guild.connected() .. "|" .. job.range
   if job.target then return request .. "|" .. job.target end
-  if job.nameQuery then return request .. "|N|" .. job.nameQuery end
+  if job.nameQuery then
+    local kind = Companion.IsFetchFilter(job.nameQuery) and "|C|" or "|N|"
+    return request .. kind .. job.nameQuery
+  end
   return request
 end
 
@@ -497,7 +499,7 @@ local function Receive(msg, sender)
   end
   local nameQuery
   if not nonce then
-    nonce, market, connected, range, nameQuery = msg:match("^Q|(%x+)|([^|]+)|([^|]*)|(%d+)|N|([^|]+)$")
+    nonce, market, connected, range, nameQuery = msg:match("^Q|(%x+)|([^|]+)|([^|]*)|(%d+)|[NC]|([^|]+)$")
     if nameQuery and not ValidNameQuery(nameQuery) then return end
   end
   range = tonumber(range)
@@ -634,7 +636,7 @@ local function Tick(job, ticker)
         ticker:Cancel()
         current = nil
         local message = job.source and ("No reply from " .. job.source .. ".") or "No compatible guildmates replied."
-        if job.nameQuery then message = message .. " Both clients need Companion 1.4.49 or newer for partial-name fetches." end
+        if job.nameQuery then message = message .. " Both clients need a compatible Companion version for filtered fetches (1.4.56 for categories and wildcards)." end
         job.callback(message, nil, false)
       elseif now - job.start > 2 and not job.repeated then
         job.repeated = true

@@ -716,6 +716,12 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     selectionGeneration = (selectionGeneration or 0) + 1
     local generation = selectionGeneration
     local query = input:GetText():match("^%s*(.-)%s*$")
+    if Companion.IsFetchFilter(query) then
+      selectedKey, selectedName, selectedLink = nil, nil, nil
+      SetGuildStatus("Ready to fetch items matching " .. query .. ".")
+      QueueRefresh()
+      return
+    end
     Companion.ResolveFetchItem(query, function(key, name, link)
       if selectionGeneration ~= generation then
         return
@@ -764,10 +770,14 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   local request
   local guildSource
   local function FetchTarget()
-    if selectedKey and not input:GetText():match("^%s*$") then return selectedKey, selectedName end
+    local query = input:GetText():match("^%s*(.-)%s*$")
+    if selectedKey and query == selectedName then return selectedKey, selectedName end
+    if Companion.IsFetchFilter(query) then return nil, query, query end
+    if selectedKey and query ~= "" then return selectedKey, selectedName end
   end
   local function FetchLabel()
-    return ("Fetch %s (%dD)"):format(FetchTarget() and "item" or "all", window)
+    local key, _, query = FetchTarget()
+    return ("Fetch %s (%dD)"):format(query and "matches" or (key and "item" or "all"), window)
   end
   local function UpdateGuildFetch(message, percent, finished)
     SetGuildStatus(message)
@@ -798,8 +808,8 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     end
   end
   local OpenGuildPicker
-  local function StartGuildFetch(range, key, name, source)
-    local message, started = Companion.RequestShared(UpdateGuildFetch, range, key, name, source)
+  local function StartGuildFetch(range, key, name, source, query)
+    local message, started = Companion.RequestShared(UpdateGuildFetch, range, key, name, source, false, query)
     SetGuildStatus(message)
     if started then
       request:SetText("0%")
@@ -859,7 +869,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     guildSource = selection
     local fetch = pendingFetch
     picker:Hide()
-    StartGuildFetch(fetch.range, fetch.key, fetch.name, guildSource)
+    StartGuildFetch(fetch.range, fetch.key, fetch.name, guildSource, fetch.query)
   end)
   confirm:SetPoint("BOTTOMRIGHT", -17, 15)
   local cancel = Button(picker, "Cancel", 83, function() picker:Hide() end)
@@ -925,10 +935,10 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   OpenGuildPicker = function()
     generation = (generation or 0) + 1
     local requestGeneration = generation
-    local key, name = FetchTarget()
-    pendingFetch = {key = key, name = name, range = window}
+    local key, name, query = FetchTarget()
+    pendingFetch = {key = key, name = name, query = query, range = window}
     selection = guildSource
-    title:SetText(key and ("%dD"):format(window) or ("%dD - All items"):format(window))
+    title:SetText(key and ("%dD"):format(window) or ("%dD - %s"):format(window, query or "All items"))
     pickerPreview:SetItem(key, name, key and selectedLink)
     FillSources({}, "Looking for guildmates...")
     picker:Show()

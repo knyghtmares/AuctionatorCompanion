@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: Auctionator Companion
 ## Notes: Auction House history, price charts and purchase records
-## Version: 1.4.52
+## Version: 1.4.56
 ## IconTexture: Interface\AddOns\AuctionatorCompanion\Media\CompanionIcon
 ## Dependencies: Auctionator
 ## OptionalDeps: Auctionator_PriceTracker
@@ -14,6 +14,7 @@ SellingHistory.lua
 ScanGraph.lua
 ScanTimeline.lua
 GuildScans.lua
+MaterialSearch.lua
 GuildGaps.lua
 SlashCommands.lua
 VersionCheck.lua

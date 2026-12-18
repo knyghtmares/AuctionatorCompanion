@@ -12,17 +12,21 @@ local function Button(parent, text, width, click)
   return button
 end
 
-function Companion.CreateFetchItemPreview(parent)
-  local preview = CreateFrame("Frame", nil, parent)
-  preview:SetHeight(27)
+function Companion.CreateFetchItemPreview(parent, bordered)
+  local preview = CreateFrame("Frame", nil, parent, bordered and BackdropTemplateMixin and "BackdropTemplate" or nil)
+  if bordered and preview.SetBackdrop then
+    preview:SetBackdrop({edgeFile = BORDER, edgeSize = 10})
+    preview:SetBackdropBorderColor(0.78, 0.67, 0.49, 1)
+  end
+  preview:SetHeight(bordered and 35 or 27)
   preview:EnableMouse(true)
   local icon = preview:CreateTexture(nil, "ARTWORK")
-  icon:SetPoint("LEFT")
+  icon:SetPoint("LEFT", bordered and 7 or 0, 0)
   icon:SetSize(24, 24)
   icon:SetTexCoord(0.06, 0.94, 0.06, 0.94)
   local label = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
   label:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-  label:SetPoint("RIGHT")
+  label:SetPoint("RIGHT", bordered and -5 or 0, 0)
   label:SetJustifyH("LEFT")
   label:SetWordWrap(false)
   local key, link, id
@@ -44,7 +48,7 @@ function Companion.CreateFetchItemPreview(parent)
       local texture, color, itemID = Companion.GetItemAppearance(key)
       local metadata = Companion.GetItemMetadata(key)
       id, link = itemID, itemLink or (metadata and metadata.link)
-      icon:SetTexture(texture)
+      icon:SetTexture(texture or 134400)
       label:SetText(name or (metadata and metadata.name) or key)
       label:SetTextColor(color and color.r or 1, color and color.g or 1, color and color.b or 1)
       preview:Show()
@@ -96,9 +100,9 @@ local function CreateWindow()
   input:SetAutoFocus(false)
   input:SetMaxLetters(120)
 
-  local preview = Companion.CreateFetchItemPreview(panel)
+  local preview = Companion.CreateFetchItemPreview(panel, true)
   preview:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -5)
-  preview:SetPoint("RIGHT", panel, "RIGHT", -20, 0)
+  preview:SetPoint("TOPRIGHT", input, "BOTTOMRIGHT", 0, -5)
   local status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
   status:SetPoint("BOTTOMLEFT", 17, 43)
   status:SetPoint("RIGHT", panel, "RIGHT", -17, 0)
@@ -123,6 +127,12 @@ local function CreateWindow()
     local hasQuery = input:GetText():match("%S") ~= nil
     confirm:SetEnabled(selectedSource ~= nil and not resolving and (mode == "all" or hasQuery))
   end
+  local function ShowSelectedItem(key, name, link)
+    if key and input:GetText() ~= name then input:SetText(name) end
+    resolvedKey, resolvedName, resolvedLink = key and tostring(key), name, link
+    preview:SetItem(resolvedKey, resolvedName, resolvedLink)
+    UpdateConfirm()
+  end
   local function Start(key, name, query)
     local message, started = Companion.RequestShared(function(result, _, finished, stopped)
       if finished ~= nil and not stopped then Companion.PrintGuildFetchMessage(result) end
@@ -135,6 +145,11 @@ local function CreateWindow()
     if resolvedKey and start then Start(resolvedKey, resolvedName); return end
     local query = input:GetText():match("^%s*(.-)%s*$")
     if query == "" then return end
+    if Companion.IsFetchFilter(query) then
+      if start then Start(nil, nil, query)
+      else status:SetText("Ready to fetch items matching " .. query .. ".") end
+      return
+    end
     resolving = true
     resolveGeneration = resolveGeneration + 1
     local token = resolveGeneration
@@ -142,15 +157,9 @@ local function CreateWindow()
     Companion.ResolveFetchItem(query, function(key, name, link)
       if token ~= resolveGeneration or not panel:IsShown() then return end
       resolving = false
-      resolvedKey, resolvedName, resolvedLink = key, name or query, link
-      preview:SetItem(key, resolvedName, resolvedLink)
+      ShowSelectedItem(key, name or query, link)
       local canMatchNames = not key and #query >= 2 and not query:find("|", 1, true)
         and not query:match("^%d+$") and not query:match("^item:%d") and not query:match("^battlepet:%d")
-      if key and link and name then
-        input:SetText(name)
-        resolvedKey, resolvedName, resolvedLink = key, name, link
-        preview:SetItem(key, name, link)
-      end
       status:SetText(key and "" or (canMatchNames and "Fetch items whose names contain this text." or "Item not found."))
       UpdateConfirm()
       if start then
@@ -173,10 +182,15 @@ local function CreateWindow()
     resolveGeneration = resolveGeneration + 1
     resolving = false
     input:ClearFocus()
+    if mode == "all" then
+      input:SetText("")
+      resolvedKey, resolvedName, resolvedLink = nil, nil, nil
+      status:SetText("")
+    end
     input:SetShown(mode == "item")
     preview:SetItem(mode == "item" and resolvedKey or nil, resolvedName, resolvedLink)
     scroll:ClearAllPoints()
-    scroll:SetPoint("TOPLEFT", 16, mode == "item" and -135 or -77)
+    scroll:SetPoint("TOPLEFT", 16, mode == "item" and -143 or -77)
     scroll:SetPoint("BOTTOMRIGHT", -36, 63)
     itemButton:SetEnabled(mode ~= "item")
     allButton:SetEnabled(mode ~= "all")
@@ -204,7 +218,8 @@ local function CreateWindow()
   Companion.AttachItemLinkSearch(input, function() ResolveQuery(false) end)
   input:SetScript("OnEnterPressed", function() input:ClearFocus(); ResolveQuery(false) end)
   input:SetScript("OnEscapePressed", function() input:ClearFocus() end)
-  input:SetScript("OnTextChanged", function()
+  input:SetScript("OnTextChanged", function(self, userInput)
+    if not userInput and resolvedKey and self:GetText() == resolvedName then return end
     resolvedKey, resolvedName, resolvedLink = nil, nil, nil
     resolving = false
     resolveGeneration = resolveGeneration + 1
@@ -213,9 +228,7 @@ local function CreateWindow()
   end)
   if Companion.AttachItemSuggestions then
     Companion.AttachItemSuggestions(input, function(key, name)
-      input:SetText(name)
-      resolvedKey, resolvedName = key, name
-      preview:SetItem(key, name)
+      ShowSelectedItem(key, name)
       status:SetText("")
       UpdateConfirm()
     end, true, "FULLSCREEN_DIALOG")

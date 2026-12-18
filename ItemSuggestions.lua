@@ -174,7 +174,7 @@ function Companion.AttachItemSuggestions(input, selectItem, skipLearnHook, popup
     row:SetPoint("TOPLEFT", 4, -(index - 1) * ROW_HEIGHT - 3)
     row:SetPoint("TOPRIGHT", -4, -(index - 1) * ROW_HEIGHT - 3)
     row:SetHeight(ROW_HEIGHT)
-    row:RegisterForClicks("LeftButtonUp")
+    row:RegisterForClicks(popupStrata == "FULLSCREEN_DIALOG" and "LeftButtonDown" or "LeftButtonUp")
     row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     local icon = row:CreateTexture(nil, "ARTWORK")
     icon:SetPoint("LEFT", 5, 0)
@@ -198,9 +198,10 @@ function Companion.AttachItemSuggestions(input, selectItem, skipLearnHook, popup
       if not self.result then
         return
       end
+      local result = self.result
       popup:Hide()
       input:ClearFocus()
-      selectItem(self.result.key, self.result.name)
+      selectItem(result.key, result.name)
     end)
     row:SetScript("OnLeave", function()
       if not input:HasFocus() and not popup:IsMouseOver() then popup:Hide() end
@@ -285,6 +286,11 @@ function Companion.AttachItemSuggestions(input, selectItem, skipLearnHook, popup
     Queue()
   end)
   input:HookScript("OnEditFocusLost", function()
+    if popup:IsVisible() then
+      for _, row in ipairs(rows) do
+        if row:IsVisible() and row:IsMouseOver() then return end
+      end
+    end
     if not popup:IsMouseOver() then Hide() end
   end)
   input:HookScript("OnEnterPressed", Hide)
