@@ -444,3 +444,8 @@ events:SetScript("OnEvent", function(self, event, prefix, message, channel, send
     end
   end
 end)
+
+Companion.GuildTransfer = {
+  store = GuildStore, market = Market, connected = ConnectedMarket,
+  own = IsOwnSender, validKey = IsField, read = ReadPrices,
+}

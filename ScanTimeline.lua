@@ -101,7 +101,7 @@ function Companion.GetAccountScanRange(day, key)
   if latest then return latest[2], character, latest[1], latest[3], low, high end
 end
 
-function Companion.GetScanTimeline(key, day, includeAccount)
+function Companion.GetScanTimeline(key, day, includeAccount, localOnly)
   local now = time()
   local store = ScanStore(now)
   local start = DayStart(day.timestamp)
@@ -138,6 +138,16 @@ function Companion.GetScanTimeline(key, day, includeAccount)
     for character, days in pairs(timelines or {}) do
       if character ~= current then
         AddScans(days[day.key], character, "Account Auctionator scan", true)
+      end
+    end
+  end
+  if not localOnly and Companion.GetGuildTimedScans then
+    for _, scan in ipairs(Companion.GetGuildTimedScans(day.key, key) or {}) do
+      if scan.timestamp >= start and scan.timestamp < finish and scan.timestamp <= now and not byTime[scan.timestamp] then
+        byTime[scan.timestamp] = {
+          timestamp = scan.timestamp, price = scan.price, supply = scan.supply,
+          source = scan.source, character = scan.character, fromGuild = true,
+        }
       end
     end
   end

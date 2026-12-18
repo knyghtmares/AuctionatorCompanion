@@ -148,4 +148,3 @@ local mailbox = CreateFrame("Frame")
 mailbox:RegisterEvent("MAIL_SHOW")
 mailbox:RegisterEvent("MAIL_INBOX_UPDATE")
 mailbox:SetScript("OnEvent", ScanMailbox)
-

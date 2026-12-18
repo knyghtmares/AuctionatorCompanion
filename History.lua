@@ -1,7 +1,9 @@
 local _, Companion = ...
 local HISTORY_LIMIT = 100
-local MAX_ROWS_PER_COLUMN = 11
+local DEFAULT_ROWS_PER_COLUMN = 11
 local MIN_ROW_HEIGHT = 32
+local EXTRA_ROW_HEIGHT = 40
+local MIN_COLUMN_WIDTH = 375
 local FOOTER_HEIGHT = 22
 local COLUMN_GAP = 12
 local LIST_INSET = 7
@@ -61,7 +63,7 @@ end
 
 function Companion.SetupHistoryPanel(panel, getHistory, emptyMessage)
   local page = 1
-  local purchasesPerPage = MAX_ROWS_PER_COLUMN * 2
+  local purchasesPerPage = DEFAULT_ROWS_PER_COLUMN * 2
   local rows = {}
   local backdrop = BackdropTemplateMixin and "BackdropTemplate"
   local border = "Interface\\Tooltips\\UI-Tooltip-Border"
@@ -77,49 +79,40 @@ function Companion.SetupHistoryPanel(panel, getHistory, emptyMessage)
   empty:SetPoint("TOPLEFT", LIST_INSET, -LIST_INSET)
   empty:SetText(emptyMessage)
 
-  local left = CreateFrame("Frame", nil, list)
-  left:SetPoint("TOPLEFT", list, "TOPLEFT", LIST_INSET, -LIST_INSET)
-  left:SetPoint("BOTTOMRIGHT", list, "BOTTOM", -COLUMN_GAP, LIST_INSET)
-  local right = CreateFrame("Frame", nil, list)
-  right:SetPoint("TOPLEFT", list, "TOP", COLUMN_GAP, -LIST_INSET)
-  right:SetPoint("BOTTOMRIGHT", list, "BOTTOMRIGHT", -LIST_INSET, LIST_INSET)
-
-  for columnIndex, column in ipairs({ left, right }) do
-    for index = 1, MAX_ROWS_PER_COLUMN do
-      local row = CreateFrame("Button", nil, column, backdrop)
-      if row.SetBackdrop then
-        row:SetBackdrop({edgeFile = border, edgeSize = 10})
-        row:SetBackdropBorderColor(0.78, 0.67, 0.49, 1)
-      end
-      local surface = row:CreateTexture(nil, "BACKGROUND")
-      surface:SetPoint("TOPLEFT", 1, -1)
-      surface:SetPoint("BOTTOMRIGHT", -1, 1)
-      Companion.Shade(surface, index % 2 == 0 and "purchaseAlt" or "purchase")
-      row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-      row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-      row:SetScript("OnClick", function(self, mouseButton)
-        Companion.OpenPurchase(self.purchase, mouseButton == "RightButton")
-      end)
-
-      local icon = row:CreateTexture(nil, "ARTWORK")
-      icon:SetSize(22, 22)
-      icon:SetPoint("LEFT", 7, 0)
-      icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-
-      local item = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-      item:SetPoint("LEFT", 36, 6)
-      item:SetPoint("RIGHT", -6, 6)
-      item:SetJustifyH("LEFT")
-      item:SetWordWrap(false)
-
-      local details = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-      details:SetPoint("TOPLEFT", item, "BOTTOMLEFT", 0, -2)
-      details:SetPoint("TOPRIGHT", item, "BOTTOMRIGHT", 0, -2)
-      details:SetJustifyH("LEFT")
-      details:SetWordWrap(false)
-      row.column, row.index, row.item, row.details, row.icon = columnIndex, index, item, details, icon
-      rows[#rows + 1] = row
+  local function CreateHistoryRow(index)
+    local row = CreateFrame("Button", nil, list, backdrop)
+    if row.SetBackdrop then
+      row:SetBackdrop({edgeFile = border, edgeSize = 10})
+      row:SetBackdropBorderColor(0.78, 0.67, 0.49, 1)
     end
+    local surface = row:CreateTexture(nil, "BACKGROUND")
+    surface:SetPoint("TOPLEFT", 1, -1)
+    surface:SetPoint("BOTTOMRIGHT", -1, 1)
+    Companion.Shade(surface, index % 2 == 0 and "purchaseAlt" or "purchase")
+    row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    row:SetScript("OnClick", function(self, mouseButton)
+      Companion.OpenPurchase(self.purchase, mouseButton == "RightButton")
+    end)
+
+    local icon = row:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(22, 22)
+    icon:SetPoint("LEFT", 7, 0)
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+
+    local item = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    item:SetPoint("LEFT", 36, 6)
+    item:SetPoint("RIGHT", -6, 6)
+    item:SetJustifyH("LEFT")
+    item:SetWordWrap(false)
+
+    local details = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    details:SetPoint("TOPLEFT", item, "BOTTOMLEFT", 0, -2)
+    details:SetPoint("TOPRIGHT", item, "BOTTOMRIGHT", 0, -2)
+    details:SetJustifyH("LEFT")
+    details:SetWordWrap(false)
+    row.item, row.details, row.icon = item, details, icon
+    return row
   end
 
   local previous = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
@@ -136,10 +129,17 @@ function Companion.SetupHistoryPanel(panel, getHistory, emptyMessage)
   local function Refresh()
     local history = getHistory()
     local height = math.max(0, panel:GetHeight() - FOOTER_HEIGHT - LIST_INSET * 2)
-    local rowsPerColumn = math.max(1, math.min(MAX_ROWS_PER_COLUMN, math.floor(height / MIN_ROW_HEIGHT)))
+    local auctionWindow = Auctionator.Constants.IsLegacyAH and AuctionFrame or panel:GetParent():GetParent()
+    local defaultHeight = Companion.DefaultAuctionHouseHeight
+    local extraHeight = defaultHeight and auctionWindow and math.max(0, auctionWindow:GetHeight() - defaultHeight) or 0
+    local rowLimit = DEFAULT_ROWS_PER_COLUMN + math.floor(extraHeight / EXTRA_ROW_HEIGHT)
+    local rowsPerColumn = math.max(1, math.min(rowLimit, math.floor(height / MIN_ROW_HEIGHT)))
     local rowHeight = math.max(1, math.min(44, height / rowsPerColumn))
+    local width = math.max(1, panel:GetWidth() - LIST_INSET * 2)
+    local columnCount = math.max(2, math.floor((width + COLUMN_GAP) / (MIN_COLUMN_WIDTH + COLUMN_GAP)))
+    local columnWidth = math.max(1, (width - (columnCount - 1) * COLUMN_GAP) / columnCount)
     local firstPurchase = (page - 1) * purchasesPerPage
-    purchasesPerPage = rowsPerColumn * 2
+    purchasesPerPage = rowsPerColumn * columnCount
     page = math.floor(firstPurchase / purchasesPerPage) + 1
     local pageCount = math.max(1, math.ceil(#history / purchasesPerPage))
     page = math.min(page, pageCount)
@@ -151,19 +151,21 @@ function Companion.SetupHistoryPanel(panel, getHistory, emptyMessage)
     nextPage:SetEnabled(page < pageCount)
     pageLabel:SetText(("%d / %d"):format(page, pageCount))
 
-    for _, row in ipairs(rows) do
+    local offset = (page - 1) * purchasesPerPage
+    local visibleRows = math.min(purchasesPerPage, #history - offset)
+    for index = #rows + 1, visibleRows do rows[index] = CreateHistoryRow(index) end
+    for index, row in ipairs(rows) do
       local purchase
-      if row.index <= rowsPerColumn then
-        local index = (page - 1) * purchasesPerPage + (row.column - 1) * rowsPerColumn + row.index
-        purchase = history[index]
-      end
+      if index <= visibleRows then purchase = history[offset + index] end
       row.purchase = purchase
       row:SetShown(purchase ~= nil)
       if purchase then
-        local offset = -(row.index - 1) * rowHeight
-        row:SetPoint("TOPLEFT", 0, offset)
-        row:SetPoint("TOPRIGHT", 0, offset)
-        row:SetHeight(math.max(1, rowHeight - ROW_GAP))
+        local columnIndex = math.floor((index - 1) / rowsPerColumn)
+        local rowIndex = (index - 1) % rowsPerColumn
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", list, "TOPLEFT",
+          LIST_INSET + columnIndex * (columnWidth + COLUMN_GAP), -LIST_INSET - rowIndex * rowHeight)
+        row:SetSize(columnWidth, math.max(1, rowHeight - ROW_GAP))
 
         local item = purchase.item or ""
         local itemID = purchase.itemID or tonumber(item:match("|Hitem:(%d+)"))
@@ -247,6 +249,15 @@ local function MoveBackButton(frame)
   end
 end
 
+function Companion.LinkItemInChat(link, itemID)
+  if not ChatEdit_GetActiveWindow or not ChatEdit_GetActiveWindow() then return end
+  if not link and itemID then
+    local _, cachedLink = C_Item.GetItemInfo(itemID)
+    link = cachedLink
+  end
+  if link then ChatEdit_InsertLink(link) end
+end
+
 local function AttachShoppingChartButton(frame)
   local header = frame and frame.IconAndName
   if not header or not header.Icon or header.CompanionChartButton then
@@ -268,6 +279,10 @@ local function AttachShoppingChartButton(frame)
     if header.OnLeave then header:OnLeave() end
   end)
   button:SetScript("OnClick", function()
+    if IsShiftKeyDown() then
+      Companion.LinkItemInChat(header.itemLink, header.itemKey and header.itemKey.itemID)
+      return
+    end
     Companion.OpenShoppingItemChart(header.itemKey, header.itemLink, header.Text and header.Text:GetText())
   end)
   header.CompanionChartButton = button

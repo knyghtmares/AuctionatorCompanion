@@ -118,6 +118,14 @@ local function QueueRefresh()
   end)
 end
 
+function Companion.RefreshAfterHistoryClear()
+  guildStatus = nil
+  if hoveredColumn then
+    hoveredColumn.hoverDay = nil
+  end
+  if pane and pane:IsVisible() then QueueRefresh() end
+end
+
 function Companion.OnPriceUpdated(key)
   if key == selectedKey and pane and pane:IsVisible() then QueueRefresh() end
 end
@@ -222,7 +230,7 @@ function Companion.FindKnownItemKey(query)
   end
 end
 
-local function ResolveItem(text, callback)
+function Companion.ResolveFetchItem(text, callback)
   local query = text:match("^%s*(.-)%s*$")
   if query == "" then callback(nil); return end
   if not query:find("item:", 1, true) and not query:find("battlepet:", 1, true) and not query:match("^%d+$") then
@@ -575,7 +583,7 @@ function Companion.OpenPurchase(purchase, showChart)
   if purchase.key then
     OpenItem(purchase.key, item)
   else
-    ResolveItem(query, OpenItem)
+    Companion.ResolveFetchItem(query, OpenItem)
   end
 end
 
@@ -605,7 +613,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   frame:SetPoint("TOPLEFT", 12, legacy and -37 or -40)
   frame:SetPoint("BOTTOMRIGHT", -20, 40)
   frame:HookScript("OnShow", QueueRefresh)
-  Companion.SetupHistoryResize(frame, legacy and AuctionFrame or frame:GetParent())
+  Companion.SetupAuctionHouseResize(legacy and AuctionFrame or frame:GetParent())
 
   -- Cover the Auction House's split background below the History toolbar.
   local bodyBackdrop = frame:CreateTexture(nil, "BACKGROUND")
@@ -659,7 +667,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   purchaseButton:SetPoint("TOPRIGHT", sales, "BOTTOMRIGHT", 0, -10)
   purchaseButton:SetEnabled(false)
   priceControls:HookScript("OnHide", Companion.CancelLiveItemSearch)
-  input = CreateFrame("EditBox", nil, priceControls, "InputBoxTemplate")
+  input = CreateFrame("EditBox", "AuctionatorCompanionHistorySearch", priceControls, "InputBoxTemplate")
   input:SetAutoFocus(false)
   input:SetSize(190, 24)
   input:SetPoint("TOPLEFT", 12, -4)
@@ -708,7 +716,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     selectionGeneration = (selectionGeneration or 0) + 1
     local generation = selectionGeneration
     local query = input:GetText():match("^%s*(.-)%s*$")
-    ResolveItem(query, function(key, name, link)
+    Companion.ResolveFetchItem(query, function(key, name, link)
       if selectionGeneration ~= generation then
         return
       end
@@ -720,6 +728,7 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     end)
   end
 
+  Companion.AttachItemLinkSearch(input, ShowQuery)
   input:SetScript("OnEnterPressed", ShowQuery)
   input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
   refreshSuggestions = Companion.AttachItemSuggestions(input, function(key, name)
@@ -733,16 +742,54 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   end)
   liveSearch:SetPoint("LEFT", input, "RIGHT", 8, 0)
 
+  input:SetTextInsets(6, 22, 0, 0)
+  local clearSearch = CreateFrame("Button", nil, input, "UIPanelCloseButton")
+  clearSearch:SetSize(22, 22)
+  clearSearch:SetPoint("RIGHT", input, "RIGHT", 0, 0)
+  clearSearch:SetScript("OnClick", function()
+    selectionGeneration = (selectionGeneration or 0) + 1
+    selectedKey, selectedName, selectedLink = nil, nil, nil
+    guildStatus = nil
+    if hoveredColumn then ClearChartHover(hoveredColumn) end
+    input:SetText("")
+    input:ClearFocus()
+    QueueRefresh()
+  end)
+  local function UpdateClearSearch()
+    clearSearch:SetShown(selectedKey ~= nil or input:GetText() ~= "")
+  end
+  input:HookScript("OnTextChanged", UpdateClearSearch)
+  UpdateClearSearch()
+
   local request
+  local guildSource
+  local function FetchTarget()
+    if selectedKey and not input:GetText():match("^%s*$") then return selectedKey, selectedName end
+  end
+  local function FetchLabel()
+    return ("Fetch %s (%dD)"):format(FetchTarget() and "item" or "all", window)
+  end
   local function UpdateGuildFetch(message, percent, finished)
     SetGuildStatus(message)
     if finished == nil then
-      request:SetText(percent and ("%d%%"):format(percent) or "Scanning...")
+      local label = "Scanning..."
+      if percent then
+        if percent < 0.01 then
+          label = "<0.01%"
+        elseif percent < 1 then
+          label = ("%.2f%%"):format(percent)
+        elseif percent < 99.95 then
+          label = ("%.1f%%"):format(percent)
+        else
+          label = "99.9%"
+        end
+      end
+      request:SetText(label)
     else
-      request:SetText(finished and "Done Scanning" or "Fetch guild scans")
+      request:SetText(finished and "Done Scanning" or FetchLabel())
       if finished then
-        C_Timer.After(2, function()
-          request:SetText("Fetch guild scans")
+        C_Timer.After(10, function()
+          request:SetText(FetchLabel())
           request:Enable()
         end)
       else
@@ -750,22 +797,30 @@ function AuctionatorCompanionHistory_OnLoad(frame)
       end
     end
   end
-  request = Button(priceControls, "Fetch guild scans", 122, function()
-    input:ClearFocus()
-    local message, started = Companion.RequestShared(UpdateGuildFetch)
+  local OpenGuildPicker
+  local function StartGuildFetch(range, key, name, source)
+    local message, started = Companion.RequestShared(UpdateGuildFetch, range, key, name, source)
     SetGuildStatus(message)
     if started then
       request:SetText("0%")
       request:Disable()
     end
+  end
+  request = Button(priceControls, FetchLabel(), 152, function()
+    input:ClearFocus()
+    OpenGuildPicker()
   end)
   request:SetPoint("RIGHT", priceControls, "BOTTOMRIGHT", -1, -24)
+  input:HookScript("OnTextChanged", function()
+    if request:IsEnabled() then request:SetText(FetchLabel()) end
+  end)
 
   local last = request
   local ranges = {}
   for _, days in ipairs({30, 14, 7, 1}) do
     local range = Button(priceControls, days .. "D", 42, function()
       window = days
+      if request:IsEnabled() then request:SetText(FetchLabel()) end
       for count, button in pairs(ranges) do button:SetEnabled(count ~= days) end
       QueueRefresh()
     end)
@@ -773,6 +828,118 @@ function AuctionatorCompanionHistory_OnLoad(frame)
     range:SetEnabled(days ~= window)
     ranges[days], last = range, range
   end
+
+  local selectedRow, selection, generation, pendingFetch
+  local backdrop = BackdropTemplateMixin and "BackdropTemplate"
+  local border = "Interface\\Tooltips\\UI-Tooltip-Border"
+  local picker = CreateFrame("Frame", nil, priceControls, backdrop)
+  picker:SetSize(390, 320)
+  picker:SetFrameStrata("DIALOG")
+  picker:EnableMouse(true)
+  picker:SetPoint("CENTER", frame, "CENTER")
+  if picker.SetBackdrop then
+    picker:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = border, edgeSize = 14})
+    picker:SetBackdropColor(0.076, 0.063, 0.048, 0.99)
+    picker:SetBackdropBorderColor(0.68, 0.56, 0.40, 1)
+  end
+  picker:Hide()
+  local title = picker:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  title:SetPoint("TOPLEFT", 18, -16)
+
+  local pickerPreview = Companion.CreateFetchItemPreview(picker)
+  pickerPreview:SetPoint("LEFT", title, "RIGHT", 10, 0)
+  pickerPreview:SetPoint("RIGHT", picker, "RIGHT", -18, 0)
+  local scroll = CreateFrame("ScrollFrame", nil, picker, "UIPanelScrollFrameTemplate")
+  scroll:SetPoint("TOPLEFT", 16, -48)
+  scroll:SetPoint("BOTTOMRIGHT", -36, 55)
+  local list = CreateFrame("Frame", nil, scroll)
+  list:SetSize(332, 1)
+  scroll:SetScrollChild(list)
+  local confirm = Button(picker, "Start fetch", 110, function()
+    guildSource = selection
+    local fetch = pendingFetch
+    picker:Hide()
+    StartGuildFetch(fetch.range, fetch.key, fetch.name, guildSource)
+  end)
+  confirm:SetPoint("BOTTOMRIGHT", -17, 15)
+  local cancel = Button(picker, "Cancel", 83, function() picker:Hide() end)
+  cancel:SetPoint("RIGHT", confirm, "LEFT", -8, 0)
+
+  local rows = {}
+  local function FillSources(names, status)
+    selectedRow = nil
+    confirm:Disable()
+    local function PutRow(index, label, source, enabled)
+      local row = rows[index]
+      if not row then
+        row = CreateFrame("Button", nil, list, backdrop)
+        row:SetSize(330, 30)
+        row:SetPoint("TOPLEFT", 0, -(index - 1) * 34)
+        if row.SetBackdrop then
+          row:SetBackdrop({edgeFile = border, edgeSize = 10})
+          row:SetBackdropBorderColor(0.78, 0.67, 0.49, 1)
+        end
+        local surface = row:CreateTexture(nil, "BACKGROUND")
+        surface:SetPoint("TOPLEFT", 1, -1)
+        surface:SetPoint("BOTTOMRIGHT", -1, 1)
+        Companion.Shade(surface, index % 2 == 0 and "purchaseAlt" or "purchase")
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        local selected = row:CreateTexture(nil, "ARTWORK")
+        selected:SetAllPoints(surface)
+        selected:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+        selected:SetBlendMode("ADD")
+        row.selected = selected
+        row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        row.label:SetPoint("LEFT", 12, 0)
+        row:SetScript("OnClick", function(self)
+          if selectedRow then selectedRow.selected:Hide() end
+          selectedRow, selection = self, self.guildSource
+          self.selected:Show()
+          confirm:Enable()
+        end)
+        rows[index] = row
+      end
+      row.guildSource = source
+      row.selected:Hide()
+      row.label:SetText(label)
+      row.label:SetTextColor(enabled and 1 or 0.7, enabled and 1 or 0.7, enabled and 1 or 0.7)
+      row:SetEnabled(enabled)
+      row:Show()
+      if enabled and source == selection then
+        selectedRow = row
+        row.selected:Show()
+        confirm:Enable()
+      end
+    end
+    local count = #names
+    for index, name in ipairs(names) do PutRow(index, name, name, true) end
+    if status then
+      count = count + 1
+      PutRow(count, status, nil, false)
+    end
+    for index = count + 1, #rows do rows[index]:Hide() end
+    list:SetHeight(math.max(1, count * 34))
+    scroll:SetVerticalScroll(0)
+  end
+
+  OpenGuildPicker = function()
+    generation = (generation or 0) + 1
+    local requestGeneration = generation
+    local key, name = FetchTarget()
+    pendingFetch = {key = key, name = name, range = window}
+    selection = guildSource
+    title:SetText(key and ("%dD"):format(window) or ("%dD - All items"):format(window))
+    pickerPreview:SetItem(key, name, key and selectedLink)
+    FillSources({}, "Looking for guildmates...")
+    picker:Show()
+    Companion.ListGuildSources(function(names, errorMessage)
+      if requestGeneration == generation and picker:IsVisible() then
+        FillSources(names, errorMessage or (#names == 0 and "No compatible guildmates replied." or nil))
+      end
+    end)
+  end
+
+  priceControls:HookScript("OnHide", function() picker:Hide() end)
 
   headingIcon = priceControls:CreateTexture(nil, "ARTWORK")
   headingIcon:SetSize(26, 26)
@@ -784,6 +951,13 @@ function AuctionatorCompanionHistory_OnLoad(frame)
   headerHitbox:SetHeight(26)
   headerHitbox:EnableMouse(true)
   headerHitbox:SetScript("OnEnter", ShowHeaderTooltip)
+  headerHitbox:SetScript("OnMouseUp", function(_, button)
+    if button == "LeftButton" and IsShiftKeyDown() and selectedKey then
+      local metadata = Companion.GetItemMetadata(selectedKey)
+      local itemID = tonumber(selectedKey) or tonumber(selectedKey:match("^g[r]?:(%d+)"))
+      Companion.LinkItemInChat(selectedLink or (metadata and metadata.link), itemID)
+    end
+  end)
   local function HideHeaderTooltip(owner)
     if GameTooltip:IsOwned(owner) then GameTooltip:Hide() end
   end

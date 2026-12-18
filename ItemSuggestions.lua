@@ -124,11 +124,36 @@ local function LatestPrice(key)
   return LatestAuctionChartsPrice(key)
 end
 
-function Companion.AttachItemSuggestions(input, selectItem)
+local linkSearches = setmetatable({}, {__mode = "k"})
+local linkHookInstalled
+
+function Companion.AttachItemLinkSearch(input, onLink)
+  linkSearches[input] = onLink
+  if linkHookInstalled then return end
+  local function Insert(link)
+    if type(link) ~= "string" or not (link:find("|Hitem:", 1, true) or link:find("|Hbattlepet:", 1, true)) then
+      return
+    end
+    local focus = GetCurrentKeyBoardFocus()
+    local search = focus and linkSearches[focus]
+    if search and focus:IsVisible() then
+      focus:SetText(link)
+      search()
+    end
+  end
+  if ChatFrameUtil and ChatFrameUtil.InsertLink then
+    hooksecurefunc(ChatFrameUtil, "InsertLink", Insert)
+  else
+    hooksecurefunc(_G, "ChatEdit_InsertLink", Insert)
+  end
+  linkHookInstalled = true
+end
+
+function Companion.AttachItemSuggestions(input, selectItem, skipLearnHook, popupStrata)
   local popup = CreateFrame("Frame", nil, input:GetParent(), BackdropTemplateMixin and "BackdropTemplate")
   popup:SetPoint("TOPLEFT", input, "BOTTOMLEFT", -4, -3)
   popup:SetWidth(320)
-  popup:SetFrameStrata("DIALOG")
+  popup:SetFrameStrata(popupStrata or "DIALOG")
   local background = popup:CreateTexture(nil, "BACKGROUND")
   background:SetAllPoints()
   Companion.Shade(background, "menu")
@@ -247,8 +272,10 @@ function Companion.AttachItemSuggestions(input, selectItem)
     end
   end)
 
-  Companion.OnItemNameLearned = function()
-    if input:HasFocus() and input:IsVisible() then Queue() end
+  if not skipLearnHook then
+    Companion.OnItemNameLearned = function()
+      if input:HasFocus() and input:IsVisible() then Queue() end
+    end
   end
   input:HookScript("OnTextChanged", function(_, userInput)
     if userInput then Queue() else Hide() end

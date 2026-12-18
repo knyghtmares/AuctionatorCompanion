@@ -121,7 +121,7 @@ function Companion.GetSeries(key, count, omitShared)
       end
     end
     local accountPrice, character, accountTime, supply, accountLow, accountHigh
-    if not omitShared then
+    if not omitShared and Companion.GetAccountScanRange then
       accountPrice, character, accountTime, supply, accountLow, accountHigh = Companion.GetAccountScanRange(day.key, key)
     end
     local ownLow, ownHigh, ownTime
@@ -144,6 +144,28 @@ function Companion.GetSeries(key, count, omitShared)
       day.price, day.character, day.fromGuild = shared, sender, true
       day.scanTimestamp, day.receivedAt = scanTimestamp, receivedAt
       day.source = sharedIsLow and "Guild daily low" or "Guild scans (lowest received)"
+    end
+    if not omitShared and Companion.GetGuildTimedScans then
+      local summary = Companion.GetGuildDailySummary and Companion.GetGuildDailySummary(day.key, key)
+      if summary then
+        day.low = math.min(day.low or summary.low, summary.low)
+        day.high = math.max(day.high or summary.high, summary.high)
+        if summary.supply ~= nil then day.supply = math.max(day.supply or 0, summary.supply) end
+        if not day.price then
+          day.price, day.character, day.fromGuild = summary.price, summary.character, true
+          day.source = "Guild daily summary"
+        end
+      end
+      for _, scan in ipairs(Companion.GetGuildTimedScans(day.key, key) or {}) do
+        day.low = math.min(day.low or scan.price, scan.price)
+        day.high = math.max(day.high or scan.price, scan.price)
+        if scan.supply ~= nil then day.supply = math.max(day.supply or 0, scan.supply) end
+        if not day.price or not day.scanTimestamp or scan.timestamp > day.scanTimestamp then
+          day.price, day.scanTimestamp = scan.price, scan.timestamp
+          day.source, day.character, day.fromGuild = scan.source, scan.character, true
+          day.receivedAt = nil
+        end
+      end
     end
   end
   return days
@@ -192,6 +214,17 @@ local function AttachDatabase()
     return
   end
   hookedDatabase = db
+  local getFirstPrice = db.GetFirstPrice
+  function db:GetFirstPrice(keys)
+    local now = time()
+    local days = Companion.GetDays(now, 2)
+    for _, key in ipairs(keys) do
+      local shared = Companion.GetRecentGuildPrice(key, now, days, self)
+      if shared then return shared end
+      if self:GetPrice(key) then break end
+    end
+    return getFirstPrice(self, keys)
+  end
   hooksecurefunc(db, "SetPrice", function(_, key, price, supply)
     Companion.RecordItemPrice(key, price, supply)
   end)
